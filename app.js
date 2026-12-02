@@ -72,11 +72,10 @@ const LOCAL_KEYS = ['fontScale', 'light', 'sound', 'vibrate', 'fullscreen'];
 const SHARED_KEYS = ['playerCount', 'lowHp', 'enemyNumbers', 'skipDown', 'attrNames'];
 
 function save() {
-  if (NET.role === 'player' && LOCAL) {
-    // Spieler: eigene Anzeige-Einstellungen lokal merken, Charakter an den Spielleiter schicken
-    LOCAL_KEYS.forEach(k => { LOCAL.settings[k] = S.settings[k]; });
-    localStorage.setItem(KEY, JSON.stringify(LOCAL));
-    netSendHero();
+  if (NET.role === 'player') {
+    // Spieler: nichts lokal überschreiben (der Spielstand gehört dem Meister),
+    // nur den eigenen Charakter an den Meister schicken
+    if (LOCAL) { LOCAL_KEYS.forEach(k => { LOCAL.settings[k] = S.settings[k]; }); netSendHero(); }
     return;
   }
   localStorage.setItem(KEY, JSON.stringify(S));
@@ -1161,8 +1160,9 @@ function link(r, pid) {
 
 function netStatus(msg) { NET.status = msg; softRender(); }
 function rememberNet() {
-  if (NET.role) localStorage.setItem(NET_KEY, JSON.stringify({ role: NET.role, code: NET.code, name: NET.name }));
-  else localStorage.removeItem(NET_KEY);
+  const v = JSON.stringify({ role: NET.role, code: NET.code, name: NET.name });
+  if (NET.role) { sessionStorage.setItem(NET_KEY, v); localStorage.setItem(NET_KEY, v); }
+  else { sessionStorage.removeItem(NET_KEY); localStorage.removeItem(NET_KEY); }
 }
 function retryLater(fn, ms) { clearTimeout(retryTimer); retryTimer = setTimeout(fn, ms); }
 
@@ -1172,7 +1172,7 @@ function netStop(keepRemembered) {
   try { NET.room && NET.room.room.leave(); } catch (e) { /* egal */ }
   if (NET.role === 'player' && LOCAL) { S = LOCAL; LOCAL = null; selSheet = S.sel || null; }
   Object.assign(NET, { role: null, room: null, conns: [], conn: null, myId: null, status: '' });
-  if (!keepRemembered) localStorage.removeItem(NET_KEY);
+  if (!keepRemembered) { sessionStorage.removeItem(NET_KEY); localStorage.removeItem(NET_KEY); }
 }
 
 // Herzschlag: Meister pingt alle 4 s. Wer 15 s nichts hört, gilt als getrennt.
@@ -1391,7 +1391,7 @@ async function joinGame(code, name) {
     const fresh = !NET.conn || NET.conn.pid !== pid;
     NET.conn = link(r, pid);
     NET.seen = Date.now();
-    NET.conn.send({ t: 'hello', name: NET.name, dev: DEVICE });
+    NET.conn.send({ t: 'hello', name: NET.name, dev: DEVICE + ':' + NET.name.toLowerCase() }); // Gerät + Name = Spieler
     if (fresh) { joinRetries = 0; netStatus('Verbunden – warte, bis dir der Meister einen Charakter gibt …'); sfx('join'); }
   };
   r.get((msg, pid) => {
@@ -1646,19 +1646,36 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.target.id === 'jCode' || e.target.id === 'jName')) { e.preventDefault(); document.querySelector('[data-act=join]')?.click(); }
 });
 
-try {
-  const saved = JSON.parse(localStorage.getItem(NET_KEY) || 'null');
-  if (saved && saved.code && (saved.role === 'host' || saved.role === 'player')) Object.assign(NET, { role: saved.role, code: saved.code, name: saved.name || '', status: 'Verbinde …' });
-} catch (e) { /* egal */ }
+// Mehrere Tabs im selben Browser (z. B. zum Testen) dürfen sich nicht gegenseitig die Rolle klauen:
+// Jeder Tab merkt sich seine Rolle selbst. Ein neuer Tab übernimmt die gespeicherte Rolle nur,
+// wenn kein anderer Tab der App gerade offen ist (z. B. App wurde geschlossen und neu geöffnet).
+const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('dannschn-tabs') : null;
+if (tabs) tabs.onmessage = e => { if (e.data === 'wer-ist-da?') tabs.postMessage('ich'); };
+function otherTabOpen() {
+  if (!tabs) return Promise.resolve(false);
+  return new Promise(res => {
+    const t = setTimeout(() => { tabs.removeEventListener('message', h); res(false); }, 250);
+    const h = e => { if (e.data === 'ich') { clearTimeout(t); tabs.removeEventListener('message', h); res(true); } };
+    tabs.addEventListener('message', h);
+    tabs.postMessage('wer-ist-da?');
+  });
+}
+const readNet = store => { try { const s = JSON.parse(store.getItem(NET_KEY) || 'null'); return s && s.code && (s.role === 'host' || s.role === 'player') ? s : null; } catch (e) { return null; } };
+const tabNet = readNet(sessionStorage);
+if (tabNet) Object.assign(NET, { role: tabNet.role, code: tabNet.code, name: tabNet.name || '', status: 'Verbinde …' });
 render();
 if (!document.body.classList.contains('start')) try { window.scrollTo(0, JSON.parse(sessionStorage.getItem(SCROLL_KEY) || '{}')[S.tab] || 0); } catch (e) { /* egal */ }
 
 // War vorher ein Mehrspieler-Spiel aktiv? Dann automatisch wieder verbinden.
-try {
-  const saved = JSON.parse(localStorage.getItem(NET_KEY) || 'null');
-  if (saved && saved.role === 'host' && saved.code) hostGame(saved.code);
-  else if (saved && saved.role === 'player' && saved.code) joinGame(saved.code, saved.name);
-} catch (e) { /* egal */ }
+function resumeNet(saved) {
+  if (saved.role === 'host') hostGame(saved.code, true);
+  else joinGame(saved.code, saved.name);
+}
+if (tabNet) resumeNet(tabNet);
+else {
+  const appNet = readNet(localStorage);
+  if (appNet) otherTabOpen().then(busy => { if (!busy && !NET.role) resumeNet(appNet); });
+}
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
