@@ -559,18 +559,32 @@ function stepInput(input, dir, x, y) {
   if (input.dataset.f || input.dataset.s) input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
+/* Tippen oder Wischen? Ein Tipp zählt erst beim Loslassen – und nur, wenn der Finger
+   kaum gewandert ist und die Seite nicht gerade scrollt. So löst Scrollen nie aus Versehen etwas aus. */
+const TAP_SLOP = 10;          // so viele Pixel darf der Finger wackeln
+let press = null, lastScroll = 0, lastStep = 0;
+window.addEventListener('scroll', () => { lastScroll = performance.now(); press = null; }, { passive: true });
+const scrolling = () => performance.now() - lastScroll < 150; // Tipp zum Anhalten des Schwungs zählt nicht
 document.addEventListener('pointerdown', e => {
+  press = { x: e.clientX, y: e.clientY, id: e.pointerId, ok: !scrolling() };
+}, true);
+document.addEventListener('pointermove', e => {
+  if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > TAP_SLOP) press = null;
+}, true);
+document.addEventListener('pointercancel', () => { press = null; }, true); // Browser hat das Scrollen übernommen
+const wasTap = e => !!press && press.ok && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= TAP_SLOP;
+
+document.addEventListener('pointerup', e => {
   const t = e.target;
-  if (!isNumInput(t)) return;
-  const dir = zoneOf(t, e.clientX);
+  if (!isNumInput(t) || !wasTap(e)) return;
+  const dir = zoneOf(t, press.x);
   if (!dir) return; // Mitte: normal zum Eintippen
-  e.preventDefault(); // Tastatur nicht öffnen
+  lastStep = performance.now();
   stepInput(t, dir, e.clientX, e.clientY);
 });
-// Auf Touch-Geräten zusätzlich Fokus/Tastatur am Rand verhindern
-document.addEventListener('touchstart', e => {
-  const t = e.target;
-  if (isNumInput(t) && zoneOf(t, e.touches[0].clientX)) e.preventDefault();
+// Am Rand getippt → Tastatur/Fokus nicht öffnen (Wischen bleibt erlaubt)
+document.addEventListener('touchend', e => {
+  if (isNumInput(e.target) && performance.now() - lastStep < 300) e.preventDefault();
 }, { passive: false });
 document.addEventListener('mousedown', e => {
   if (isNumInput(e.target) && zoneOf(e.target, e.clientX)) e.preventDefault();
@@ -952,7 +966,7 @@ const actions = {
 
 document.addEventListener('click', e => {
   const barEl = e.target.closest('.bar.tap');
-  if (barEl) return tapBar(barEl, e);
+  if (barEl) { if (e.detail === 0 || wasTap(e)) tapBar(barEl, e); return; } // Wischen über den Balken zählt nicht
   const b = e.target.closest('[data-act],[data-tab]');
   if (!b) return;
   if (b.dataset.tab) {
