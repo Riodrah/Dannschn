@@ -70,7 +70,7 @@ header h1 {
 :root.light header h1 { color: var(--gold); }
 :root.light #sub { color: #d9c08a; }
 
-main { padding: 14px 12px; max-width: 720px; margin: 0 auto; }
+main { padding: calc(14px + env(safe-area-inset-top)) 12px 14px; max-width: 720px; margin: 0 auto; }
 h2 {
   font-family: var(--px-title); font-size: .6rem; margin: 26px 2px 12px; color: var(--gold);
   text-transform: uppercase; text-shadow: 2px 2px 0 #000;
