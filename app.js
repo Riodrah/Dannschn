@@ -31,6 +31,7 @@ const defaults = () => ({
   assign: {},   // Spielername -> Charakter (für automatisches Wieder-Zuweisen)
   draft: {},    // halb ausgefülltes Gegner-Formular
   sel: null,    // offener Charakterbogen
+  fight: false, // läuft gerade ein Kampf?
   round: 1,
   turnId: null,
   tab: 'kampf'
@@ -45,6 +46,7 @@ function normalize(d) {
   s.templates = d.templates && typeof d.templates === 'object' ? d.templates : {};
   s.assign = d.assign && typeof d.assign === 'object' ? d.assign : {};
   s.draft = d.draft && typeof d.draft === 'object' ? d.draft : {};
+  s.fight = !!d.fight;
   // Rüstung liegt immer zwischen 0 und 10
   [...s.players, ...s.enemies, ...Object.values(s.templates)].forEach(x => { x.ac = clamp(num(x.ac, 5), 0, 10); });
   return s;
@@ -162,6 +164,17 @@ const SKULL = [
 ];
 const pxSkull = () => pixels(SKULL, { W: '#efe3c2', K: '#1a0f0a' }, 'pxheart pxskull');
 
+// Dickes rotes Plus – erscheint beim letzten Klick auf volle Lebenspunkte
+const pxPlus = () => pixels([
+  '..RRR..',
+  '..RWR..',
+  'RRRRRRR',
+  'RWRRRRR',
+  'RRRRRRR',
+  '..RRR..',
+  '..RRR..'
+], { R: '#e3241c', W: '#ff9a8f' }, 'pxheart pxplus');
+
 const SHIELD = [
   'KKKKKKKKKKKK',
   'KHHHHHHHHHBK',
@@ -210,6 +223,17 @@ const NAV_ICONS = {
     '..KSSSSSK..',
     '...KKKKK...'
   ], { K: '#1c2028', S: '#c9ced8', W: '#ffffff', D: '#1c2028', R: '#c0302a' }, 'ico'),
+  crown: pixels([
+    '...........',
+    '.....R.....',
+    '.G...G...G.',
+    '.GG.GGG.GG.',
+    '.GGGGGGGGG.',
+    '.GRGGBGGRG.',
+    '.GGGGGGGGG.',
+    '.DDDDDDDDD.',
+    '...........'
+  ], { G: '#e8b93c', D: '#9a6a14', R: '#c0302a', B: '#3f6ec9' }, 'ico'),
   sliders: pixels([
     '...GG......',
     'BBBGGBBBBBB',
@@ -224,7 +248,10 @@ const NAV_ICONS = {
     '.GG........'
   ], { G: '#e8b93c', B: '#a8916a' }, 'ico')
 };
-document.querySelectorAll('[data-ico]').forEach(el => { el.outerHTML = NAV_ICONS[el.dataset.ico]; });
+document.querySelectorAll('[data-ico]').forEach(el => {
+  const n = el.dataset.ico;
+  el.outerHTML = NAV_ICONS[n].replace('class="ico"', `class="ico ico-${n}"${el.hasAttribute('hidden') ? ' hidden' : ''}`);
+});
 
 const fld = (label, f, v, type = 'number', extra = '') =>
   `<label>${label}<input type="${type}" ${type === 'number' ? 'inputmode="numeric"' : ''} data-f="${f}" value="${esc(v)}" ${extra}></label>`;
@@ -247,6 +274,9 @@ const SFX = {
   open:  [[392, 0, .04], [523, .05, .04], [659, .1, .06]],
   close: [[659, 0, .04], [523, .05, .04], [392, .1, .06]],
   full:  [[1568, 0, .06, 'square', .05], [2093, .06, .45, 'triangle', .14], [3136, .06, .3, 'triangle', .04]],
+  // Kampf beginnt: Kriegshorn mit Trommel
+  fight: [['noise', 0, .08], [196, 0, .16, 'sawtooth', .07], [262, .17, .16, 'sawtooth', .07], ['noise', .17, .08],
+          [392, .34, .5, 'sawtooth', .08], [196, .34, .5, 'square', .04], ['noise', .34, .12], ['noise', .55, .12]],
   // K.O.: absteigende Töne und ein dumpfer Aufprall
   ko:    [[392, 0, .09], [311, .1, .09], [247, .2, .09], [196, .3, .4, 'triangle', .15], [98, .3, .4, 'square', .05], ['noise', .3, .15]],
   join:  [[392, 0, .07], [523, .08, .07], [659, .16, .07], [784, .24, .18, 'triangle', .12]]
@@ -345,15 +375,15 @@ const ACT_SOUND = {
   end: 'end', rest: 'rest', reset: 'del'
 };
 
-function floatHeart(x, y, heal) {
+function floatHeart(x, y, heal, full = false) {
   const now = performance.now();
   streak = now - lastTap < 700 ? Math.min(streak + 1, 12) : 0;
   lastTap = now;
   const el = document.createElement('div');
-  el.className = 'floatheart';
-  el.innerHTML = pxHeart(!heal);
+  el.className = 'floatheart' + (full ? ' floatplus' : '');
+  el.innerHTML = full ? pxPlus() : pxHeart(!heal);
   // Jedes Herz etwas anders: Größe, Neigung, Drift – bei schnellem Tippen leicht wachsend
-  const scale = 0.75 + Math.random() * 0.5 + streak * 0.04;
+  const scale = (full ? 1.5 : 0.75 + Math.random() * 0.5) + streak * 0.04;
   const rot = Math.random() * 44 - 22;
   const dx = Math.random() * 50 - 25;
   el.style.cssText = `left:${x}px;top:${y}px;--s:${scale.toFixed(2)};--r:${rot.toFixed(0)}deg;--dx:${dx.toFixed(0)}px`;
@@ -432,9 +462,10 @@ function tapBar(barEl, e) {
   save();
   barEl.outerHTML = bar(c); // nur den Balken neu zeichnen – schnell und ohne Flackern
   host.classList.toggle('isdown', c.hp <= 0);
-  floatHeart(x, y, heal);
+  const nowFull = heal && before < c.maxHp && c.hp >= c.maxHp;
+  floatHeart(x, y, heal, nowFull); // beim letzten Klick auf voll: dickes rotes Plus
   pop(heal, c.maxHp > 0 ? c.hp / c.maxHp : 0);
-  if (heal && before < c.maxHp && c.hp >= c.maxHp) setTimeout(() => sfx('full'), 90); // Pling: Balken voll!
+  if (nowFull) setTimeout(() => sfx('full'), 90); // Pling: Balken voll!
   if (!heal && before > 0 && c.hp <= 0) { floatSkull(x, y); setTimeout(() => sfx('ko'), 90); buzz([60, 40, 120]); return; } // K.O.!
   buzz(8);
 }
@@ -473,9 +504,12 @@ function viewKampf() {
     <button data-act="next" class="primary">Nächster Zug ▶</button>
   </section>
   <div class="row gap">
-    <button data-act="roll">Initiative würfeln</button>
-    <button data-act="end" class="danger">Kampf beenden</button>
+    ${S.fight
+      ? `<button data-act="roll">Neu würfeln</button>
+         <button data-act="end" class="danger">Kampf beenden</button>`
+      : `<button data-act="roll" class="primary fightbtn">⚔ Kampf starten!</button>`}
   </div>
+  ${S.fight ? '' : `<p class="hint">Gegner unten hinzufügen, dann „Kampf starten!“ – würfelt die Initiative${NET.role === 'host' ? ' und holt alle Spieler in den Kampf' : ''}.</p>`}
   <div class="list">${list.map(c => combCard(c, c.id === S.turnId)).join('') || '<p class="empty">Keine Teilnehmer.</p>'}</div>
 
   <h2>Gegner hinzufügen</h2>
@@ -590,13 +624,21 @@ function render() {
     if (host) sel = `[data-id="${host.dataset.id}"] [data-f="${a.dataset.f}"]` + (a.dataset.i ? `[data-i="${a.dataset.i}"]` : '');
   }
   applySettings();
-  if (NET.role === 'player' && S.tab === 'helden') S.tab = 'held'; // Spieler sehen die Gruppe nicht
+  const player = NET.role === 'player', master = NET.role === 'host';
+  if (player && S.tab === 'helden') S.tab = 'held'; // Spieler sehen die Gruppe nicht …
+  if (player && S.tab === 'kampf' && !S.fight) S.tab = 'held'; // … und den Kampf nur, solange er läuft
   const view = { kampf: viewKampf, helden: viewHelden, held: viewHeld, einst: viewRegler }[S.tab] || viewKampf;
   $('#main').innerHTML = view();
   document.querySelectorAll('nav button').forEach(b => {
     b.classList.toggle('on', b.dataset.tab === S.tab);
-    b.hidden = NET.role === 'player' && b.dataset.tab === 'helden';
+    b.hidden = player && (b.dataset.tab === 'helden' || (b.dataset.tab === 'kampf' && !S.fight));
+    b.classList.toggle('fighting', b.dataset.tab === 'kampf' && !!S.fight);
   });
+  // Der Spielleiter hat „Meister“ statt „Mein Held“
+  const heldBtn = document.querySelector('nav [data-tab=held]');
+  heldBtn.querySelector('.lbl').textContent = master ? 'Meister' : 'Mein Held';
+  heldBtn.querySelector('.ico-helmet').toggleAttribute('hidden', master);
+  heldBtn.querySelector('.ico-crown').toggleAttribute('hidden', !master);
   const cur = find(S.turnId);
   const net = NET.role === 'host' ? ` · ◆ ${NET.code} ${NET.conns.length}/4` : NET.role === 'player' ? ` · ◆ ${NET.code}` : '';
   $('#sub').textContent = (cur ? `Runde ${S.round} · am Zug: ${cur.name}` : `${heroes().length} Helden · ${S.enemies.length} Gegner`) + net;
@@ -623,12 +665,15 @@ const actions = {
   },
   hpedit(c) { hpDialog(c); return 'keep'; },
   roll() {
-    if (S.turnId && !confirm('Initiative für alle neu würfeln und bei Runde 1 beginnen?')) return;
+    if (S.fight && !confirm('Initiative für alle neu würfeln und bei Runde 1 beginnen?')) return;
+    const starting = !S.fight;
     all().forEach(c => { c.init = d20() + num(c.initBonus); });
     S.round = 1;
     S.turnId = null;
+    S.fight = true; // Kampf läuft – Spieler-Bildschirme springen auf „Kampf“
     advance(1);
-    buzz(40);
+    if (starting) setTimeout(() => sfx('fight'), 450);
+    buzz(starting ? [80, 60, 80, 60, 200] : 40);
   },
   next() { advance(1); buzz(15); },
   prev() { advance(-1); },
@@ -638,6 +683,7 @@ const actions = {
     S.players.forEach(p => { p.init = null; });
     S.round = 1;
     S.turnId = null;
+    S.fight = false;
   },
   addEnemy() {
     const name = $('#eName').value.trim() || 'Gegner';
@@ -860,7 +906,7 @@ async function hostGame(code, attempt = 0) {
 function statePayload() {
   const settings = {};
   SHARED_KEYS.forEach(k => { settings[k] = S.settings[k]; });
-  return { players: S.players, enemies: S.enemies, round: S.round, turnId: S.turnId, settings };
+  return { players: S.players, enemies: S.enemies, round: S.round, turnId: S.turnId, fight: !!S.fight, settings };
 }
 function sendState(p) { try { if (p.conn.open) p.conn.send({ t: 'state', heroId: p.heroId, data: statePayload() }); } catch (e) { /* Verbindung weg */ } }
 let bcTimer = null;
@@ -995,6 +1041,19 @@ function playerReceive(msg) {
   S.enemies = Array.isArray(d.enemies) ? d.enemies : [];
   S.round = num(d.round, 1);
   S.turnId = d.turnId || null;
+  // Kampf startet → alle Spieler springen auf „Kampf“; Kampf endet → zurück zu „Mein Held“
+  const wasFight = !!S.fight;
+  S.fight = !!d.fight;
+  if (S.fight && !wasFight) {
+    S.tab = 'kampf';
+    window.scrollTo(0, 0);
+    const m = document.querySelector('.modal'); if (m) m.remove();
+    sfx('fight');
+    buzz([80, 60, 80, 60, 200]);
+  } else if (!S.fight && wasFight && S.tab === 'kampf') {
+    S.tab = 'held';
+    sfx('close');
+  }
   if (d.settings) SHARED_KEYS.forEach(k => { if (k in d.settings) S.settings[k] = d.settings[k]; });
   const before = NET.myId;
   NET.myId = msg.heroId || null;
