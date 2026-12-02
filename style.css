@@ -122,6 +122,29 @@ input, textarea {
 }
 :root.light input, :root.light textarea { color: #f3e4bd; }
 textarea { resize: vertical; }
+/* Zahlenfelder: Zahl mittig, keine Pfeile – links tippen −1, rechts tippen +1 */
+input[type=number] { text-align: center; -moz-appearance: textfield; appearance: textfield; touch-action: manipulation; }
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input.stepped { animation: stepflash .18s steps(2); }
+@keyframes stepflash { 50% { background: var(--bronze); } }
+.floattext {
+  position: fixed; z-index: 50; pointer-events: none; font-family: var(--px-title); font-size: .7rem;
+  color: var(--gold); text-shadow: 2px 2px 0 #000; animation: floatUp .7s steps(10) forwards;
+}
+.floattext.minus { color: #ff6b5a; }
+
+/* Retro-Fenster */
+.modal {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px;
+  background: repeating-conic-gradient(rgba(0,0,0,.85) 0 25%, rgba(0,0,0,.6) 0 50%) 0 0 / 4px 4px;
+}
+.dlg { width: 100%; max-width: 340px; margin: 0; }
+.dlg h3 { text-align: center; }
+.dlg .hint { margin: 0 0 8px; }
+.dlg input { font-family: var(--px-title); font-size: 1.2rem; min-height: 60px; margin: 6px 0 10px; }
+.dlgbtns { gap: 6px; }
+.dlgbtns button { padding: 8px 2px; font-size: .95rem; }
 input:focus, textarea:focus { outline: 2px solid var(--gold); outline-offset: 2px; }
 label { display: block; font-size: 1rem; color: var(--muted); margin-top: 10px; text-transform: uppercase; }
 label > input, label > textarea { margin-top: 4px; }

@@ -183,29 +183,116 @@ document.querySelectorAll('[data-ico]').forEach(el => { el.outerHTML = NAV_ICONS
 const fld = (label, f, v, type = 'number', extra = '') =>
   `<label>${label}<input type="${type}" ${type === 'number' ? 'inputmode="numeric"' : ''} data-f="${f}" value="${esc(v)}" ${extra}></label>`;
 
-/* ---------- Antippen: Herzchen & Klick-Sound ---------- */
-let actx = null, lastTap = 0, streak = 0;
+/* ---------- 8-Bit-Sounds ---------- */
+let actx = null, noiseBuf = null, lastTap = 0, streak = 0;
 
-function pop(heal) {
-  if (!S.settings.sound) return;
+// Jeder Ton: [Frequenz, Start (s), Dauer (s), Wellenform, Lautstärke]; 'noise' = Rauschen (Würfel)
+const SFX = {
+  tab:   [[523, 0, .05], [784, .05, .05], [1047, .1, .07]],
+  click: [[880, 0, .03, 'square', .06]],
+  tick:  [[1320, 0, .02, 'square', .04]],
+  next:  [[659, 0, .06], [988, .07, .11]],
+  prev:  [[988, 0, .06], [659, .07, .09]],
+  roll:  [['noise', 0, .04], ['noise', .07, .04], ['noise', .14, .04], ['noise', .21, .05], [784, .3, .06], [1175, .37, .12]],
+  add:   [[196, 0, .07, 'sawtooth', .07], [147, .08, .12, 'sawtooth', .07]],
+  del:   [[440, 0, .05], [330, .06, .05], [220, .12, .1]],
+  end:   [[523, 0, .09], [392, .1, .09], [330, .2, .09], [262, .3, .25, 'triangle', .12]],
+  rest:  [[523, 0, .07], [659, .08, .07], [784, .16, .07], [1047, .24, .2, 'triangle', .12]],
+  open:  [[392, 0, .04], [523, .05, .04], [659, .1, .06]],
+  close: [[659, 0, .04], [523, .05, .04], [392, .1, .06]]
+};
+
+function audio() {
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+
+function tone(ctx, f, start, dur, type = 'square', vol = .08) {
+  const t = ctx.currentTime + start, g = ctx.createGain();
+  let src;
+  if (f === 'noise') {
+    if (!noiseBuf) {
+      noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 0.1, ctx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      // grobes 8-Bit-Rauschen: Werte in Stufen halten
+      for (let i = 0, v = 0; i < d.length; i++) { if (i % 6 === 0) v = Math.random() * 2 - 1; d[i] = v; }
+    }
+    src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    vol = .12;
+  } else {
+    src = ctx.createOscillator();
+    src.type = type;
+    src.frequency.setValueAtTime(f, t);
+  }
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.004);
+  g.gain.setValueAtTime(vol, t + dur * 0.7);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(g).connect(ctx.destination);
+  src.start(t);
+  src.stop(t + dur + 0.02);
+}
+
+function sfx(name) {
+  if (!S.settings.sound || !SFX[name]) return;
   try {
-    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-    if (actx.state === 'suspended') actx.resume();
-    // 8-Bit-Blip: Rechteckwelle, zwei schnelle Töne (Heilen hoch, Schaden runter)
-    const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
-    const f = (heal ? 660 : 330) * (0.94 + Math.random() * 0.12);
-    o.type = 'square';
-    o.frequency.setValueAtTime(f, t);
-    o.frequency.setValueAtTime(heal ? f * 1.5 : f * 0.7, t + 0.04);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.09, t + 0.004);
-    g.gain.setValueAtTime(0.09, t + 0.07);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
-    o.connect(g).connect(actx.destination);
-    o.start(t);
-    o.stop(t + 0.1);
+    const ctx = audio();
+    SFX[name].forEach(n => tone(ctx, ...n));
   } catch (e) { /* kein Ton möglich */ }
 }
+
+// Heilen = Doppel-Blip nach oben, Schaden = nach unten.
+// Mit fill (0–1) richtet sich die Tonhöhe nach der Balkenfüllung: leer = tief, voll = hoch (2 Oktaven).
+function pop(heal, fill) {
+  if (!S.settings.sound) return;
+  try {
+    const ctx = audio();
+    const f = fill == null
+      ? (heal ? 660 : 330) * (0.94 + Math.random() * 0.12)
+      : 220 * Math.pow(2, clamp(fill, 0, 1) * 2);
+    tone(ctx, f, 0, .045);
+    tone(ctx, heal ? f * 1.5 : f * 0.7, .04, .05);
+  } catch (e) { /* kein Ton möglich */ }
+}
+
+/* Retro-Fenster für größere Schäden / Heilungen */
+function hpDialog(c) {
+  const d = document.createElement('div');
+  d.className = 'modal';
+  d.innerHTML = `<div class="card dlg" role="dialog" aria-label="Lebenspunkte ändern">
+    <h3>${esc(c.name)}</h3>
+    <p class="hint">Jetzt: ${c.hp} von ${c.maxHp} LP</p>
+    <input type="number" inputmode="numeric" id="dlgVal" value="1" min="0" aria-label="Wert">
+    <div class="grid3 dlgbtns">
+      <button data-dlg="-" class="primary">Schaden</button>
+      <button data-dlg="+">Heilen</button>
+      <button data-dlg="=">Setzen</button>
+    </div>
+    <button data-dlg="x" class="wide">Abbrechen</button>
+  </div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click', e => {
+    const b = e.target.closest('[data-dlg]');
+    if (!b && e.target !== d) return;
+    const k = b ? b.dataset.dlg : 'x';
+    const v = Math.max(0, num(d.querySelector('#dlgVal').value, 0));
+    if (k === '-') { changeHp(c, -v); pop(false); buzz(30); }
+    else if (k === '+') { changeHp(c, v); pop(true); buzz(30); }
+    else if (k === '=') { c.hp = clamp(v, 0, c.maxHp); sfx('click'); }
+    else sfx('close');
+    d.remove();
+    save();
+    render();
+  });
+}
+
+const ACT_SOUND = {
+  hpedit: 'open',
+  next: 'next', prev: 'prev', roll: 'roll', addEnemy: 'add', delEnemy: 'del', deltpl: 'del',
+  end: 'end', rest: 'rest', reset: 'del'
+};
 
 function floatHeart(x, y, heal) {
   const now = performance.now();
@@ -223,6 +310,54 @@ function floatHeart(x, y, heal) {
   el.addEventListener('animationend', () => el.remove());
 }
 
+/* ---------- Zahlenfelder: links −1, rechts +1, Mitte = tippen ---------- */
+const isNumInput = el => el && el.tagName === 'INPUT' && el.type === 'number';
+
+function zoneOf(input, x) {
+  const r = input.getBoundingClientRect();
+  const w = Math.min(r.width * 0.35, 70);
+  return x < r.left + w ? -1 : x > r.right - w ? 1 : 0;
+}
+
+function floatText(x, y, txt, plus) {
+  const el = document.createElement('div');
+  el.className = 'floattext' + (plus ? '' : ' minus');
+  el.textContent = txt;
+  el.style.cssText = `left:${x}px;top:${y}px;--s:${(0.9 + Math.random() * 0.3).toFixed(2)};--r:${(Math.random() * 20 - 10).toFixed(0)}deg;--dx:${(Math.random() * 30 - 15).toFixed(0)}px`;
+  document.body.appendChild(el);
+  el.addEventListener('animationend', () => el.remove());
+}
+
+function stepInput(input, dir, x, y) {
+  let v = num(input.value, 0) + dir;
+  if (input.min !== '') v = Math.max(num(input.min), v);
+  if (input.max !== '') v = Math.min(num(input.max), v);
+  input.value = v;
+  input.classList.remove('stepped'); void input.offsetWidth; input.classList.add('stepped');
+  floatText(x, y, dir > 0 ? '+1' : '-1', dir > 0);
+  pop(dir > 0);
+  buzz(8);
+  // Felder aus Charakterbogen/Kampf übernehmen und speichern
+  if (input.dataset.f || input.dataset.s) input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+document.addEventListener('pointerdown', e => {
+  const t = e.target;
+  if (!isNumInput(t)) return;
+  const dir = zoneOf(t, e.clientX);
+  if (!dir) return; // Mitte: normal zum Eintippen
+  e.preventDefault(); // Tastatur nicht öffnen
+  stepInput(t, dir, e.clientX, e.clientY);
+});
+// Auf Touch-Geräten zusätzlich Fokus/Tastatur am Rand verhindern
+document.addEventListener('touchstart', e => {
+  const t = e.target;
+  if (isNumInput(t) && zoneOf(t, e.touches[0].clientX)) e.preventDefault();
+}, { passive: false });
+document.addEventListener('mousedown', e => {
+  if (isNumInput(e.target) && zoneOf(e.target, e.clientX)) e.preventDefault();
+});
+
 function tapBar(barEl, e) {
   const host = barEl.closest('[data-id]');
   const c = host && find(host.dataset.id);
@@ -235,7 +370,7 @@ function tapBar(barEl, e) {
   barEl.outerHTML = bar(c); // nur den Balken neu zeichnen – schnell und ohne Flackern
   host.classList.toggle('isdown', c.hp <= 0);
   floatHeart(x, y, heal);
-  pop(heal);
+  pop(heal, c.maxHp > 0 ? c.hp / c.maxHp : 0);
   buzz(8);
 }
 
@@ -273,7 +408,7 @@ function viewKampf() {
   <div class="card">
     <label>Name<input id="eName" placeholder="z. B. Goblin" autocomplete="off"></label>
     <div class="grid4">
-      <label>LP<input id="eHp" type="number" inputmode="numeric" value="10"></label>
+      <label>LP<input id="eHp" type="number" inputmode="numeric" value="10" min="1"></label>
       <label>Rüstung<input id="eAc" type="number" inputmode="numeric" value="5" min="0" max="10"></label>
       <label>Init-Bonus<input id="eIni" type="number" inputmode="numeric" value="0"></label>
       <label>Anzahl<input id="eN" type="number" inputmode="numeric" value="1" min="1" max="20"></label>
@@ -306,9 +441,9 @@ function heroSheet(p) {
     <div class="head"><h3>Charakterbogen</h3><button class="icon" data-act="sheet" aria-label="Bogen schließen">✕</button></div>
     <div class="grid2">
       ${fld('Name', 'name', p.name, 'text')}${fld('Klasse / Volk', 'cls', p.cls, 'text')}
-      ${fld('Stufe', 'level', p.level)}${fld('Rüstung (0–10)', 'ac', p.ac, 'number', 'min="0" max="10"')}
-      ${fld('LP aktuell', 'hp', p.hp)}${fld('LP maximal', 'maxHp', p.maxHp)}
-      ${fld('Temporäre LP', 'temp', p.temp)}${fld('Initiative-Bonus', 'initBonus', p.initBonus)}
+      ${fld('Stufe', 'level', p.level, 'number', 'min="1"')}${fld('Rüstung (0–10)', 'ac', p.ac, 'number', 'min="0" max="10"')}
+      ${fld('LP aktuell', 'hp', p.hp, 'number', `min="0" max="${p.maxHp}"`)}${fld('LP maximal', 'maxHp', p.maxHp, 'number', 'min="1"')}
+      ${fld('Temporäre LP', 'temp', p.temp, 'number', 'min="0"')}${fld('Initiative-Bonus', 'initBonus', p.initBonus)}
     </div>
     <div class="attrs">${names.map((a, i) => `<label class="attr"><span>${esc(a)}</span>
       <input type="number" inputmode="numeric" data-f="attr" data-i="${i}" value="${p.attrs[i] ?? 10}" aria-label="${esc(a)}">
@@ -387,14 +522,7 @@ const actions = {
     selSheet = selSheet === c.id ? null : c.id;
     if (selSheet) setTimeout(() => document.querySelector('.sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
   },
-  hpedit(c) {
-    const r = prompt(`${c.name}: Schaden (z. B. -7), Heilung (+5) oder neuer Wert (20)`, '');
-    if (r == null || !r.trim()) return;
-    const t = r.trim();
-    if (/^[+-]/.test(t)) changeHp(c, num(t));
-    else c.hp = clamp(num(t, c.hp), 0, c.maxHp);
-    buzz(20);
-  },
+  hpedit(c) { hpDialog(c); return 'keep'; },
   roll() {
     if (S.turnId && !confirm('Initiative für alle neu würfeln und bei Runde 1 beginnen?')) return;
     all().forEach(c => { c.init = d20() + num(c.initBonus); });
@@ -472,6 +600,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act],[data-tab]');
   if (!b) return;
   if (b.dataset.tab) {
+    sfx(b.dataset.tab === S.tab ? 'click' : 'tab');
     S.tab = b.dataset.tab;
     save(); render(); window.scrollTo(0, 0);
     return;
@@ -480,6 +609,8 @@ document.addEventListener('click', e => {
   const c = host ? find(host.dataset.id) : null;
   const fn = actions[b.dataset.act];
   if (!fn || (host && !c)) return;
+  const act = b.dataset.act;
+  sfx(act === 'sheet' ? (selSheet === c.id ? 'close' : 'open') : ACT_SOUND[act] || 'click');
   const r = fn(c, b);
   save();
   if (r !== 'keep') render();
@@ -509,8 +640,9 @@ function setField(t) {
 function setSetting(t) {
   const k = t.dataset.s, s = S.settings;
   if (k === 'attrName') s.attrNames[+t.dataset.i] = t.value.trim() || DEF_ATTRS[+t.dataset.i];
-  else if (t.type === 'checkbox') s[k] = t.checked;
+  else if (t.type === 'checkbox') { s[k] = t.checked; sfx(t.checked ? 'open' : 'close'); }
   else {
+    if (String(s[k]) !== t.value) sfx('tick'); // jede Raste am Regler klickt
     s[k] = num(t.value);
     const l = document.getElementById('v_' + k);
     if (l) l.textContent = t.value + (t.dataset.unit || '');
