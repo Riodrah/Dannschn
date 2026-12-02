@@ -409,3 +409,8 @@ button.startbtn .ico { width: 30px; height: 30px; }
 input:disabled, textarea:disabled { opacity: .75; cursor: default; }
 .tile.own .title b::after { content: " ◆"; color: var(--gold); }
 @media (prefers-reduced-motion: reduce) { .logoicon, .hourglass, .waittxt { animation: none; } }
+
+/* Initiative-Phase */
+.initphase { text-align: center; }
+.initphase .row { justify-content: center; margin: 8px 0 0; }
+.initphase .row button { flex: 1; }

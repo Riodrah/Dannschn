@@ -449,7 +449,7 @@ function hpDialog(c) {
 const ACT_SOUND = {
   hpedit: 'open', host: 'join', joinscreen: 'open', back: 'close', rehost: 'open', join: 'open', rejoin: 'open', leave: 'close', unhost: 'end',
   next: 'next', prev: 'prev', roll: 'roll', addEnemy: 'add', delEnemy: 'del', deltpl: 'del',
-  end: 'end', heal: 'rest', install: 'open', reset: 'del'
+  end: 'end', heal: 'rest', fightstart: 'click', rollall: 'roll', rollone: 'roll', begin: 'next', install: 'open', reset: 'del'
 };
 
 /* „Alle heilen“: Lebenspunkte Klick für Klick auffüllen – reihum, mit Herz, Ton und Plus */
@@ -651,7 +651,8 @@ function combCard(c, current) {
            : `<input class="init" type="number" inputmode="numeric" data-f="init" value="${c.init ?? ''}" placeholder="Ini" aria-label="Initiative">`}
       <div class="title"><b>${esc(c.name)}</b><small>${e ? 'Gegner' : esc(c.cls || 'Held')} · Ini ${c.initBonus >= 0 ? '+' : ''}${c.initBonus}</small></div>
       ${shield(c.ac)}${e ? '' : star(c.ap)}
-      ${!ro || mine ? '<button class="icon" data-act="hpedit" aria-label="LP-Wert eingeben">±</button>' : ''}
+      ${!ro && S.fight && !S.turnId ? '<button class="icon" data-act="rollone" aria-label="Initiative würfeln">🎲</button>'
+        : !ro || mine ? '<button class="icon" data-act="hpedit" aria-label="LP-Wert eingeben">±</button>' : ''}
       ${e && !ro ? '<button class="icon" data-act="delEnemy" aria-label="Gegner entfernen">✕</button>' : ''}
     </div>
     ${bar(c, !ro || mine)}
@@ -674,13 +675,15 @@ function viewKampf() {
     <button data-act="prev" aria-label="Vorheriger Zug">◀</button>
     <button data-act="next" class="primary">Nächster Zug ▶</button>
   </section>
-  <div class="row gap">
-    ${S.fight
-      ? `<button data-act="roll">Neu würfeln</button>
-         <button data-act="end" class="danger">Kampf beenden</button>`
-      : `<button data-act="roll" class="primary fightbtn">⚔ Kampf starten!</button>`}
-  </div>
-  ${S.fight ? '' : `<p class="hint">Gegner unten hinzufügen, dann „Kampf starten!“ – würfelt die Initiative${NET.role === 'host' ? ' und holt alle Spieler in den Kampf' : ''}.</p>`}
+  ${!S.fight ? `<div class="row gap"><button data-act="fightstart" class="primary fightbtn">⚔ Kampf starten!</button></div>
+      <p class="hint">Holt alle Spieler in den Kampf. Danach verteilst du die Initiative.</p>`
+    : !S.turnId ? `<div class="card initphase">
+        <h3>Initiative verteilen</h3>
+        <p class="hint left">Zahl links in jede Karte tippen oder würfeln lassen (W20 + Bonus).</p>
+        <div class="row gap"><button data-act="rollall">🎲 Alle würfeln</button><button data-act="rollall" data-missing="1">🎲 Fehlende</button></div>
+        <button data-act="begin" class="primary wide fightbtn">▶ Los geht's!</button>
+      </div>`
+    : `<div class="row gap"><button data-act="roll">Neu würfeln</button><button data-act="end" class="danger">Kampf beenden</button></div>`}
   <div class="list">${list.map(c => combCard(c, c.id === S.turnId)).join('') || '<p class="empty">Keine Teilnehmer.</p>'}</div>
 
   <h2>Gegner hinzufügen</h2>
@@ -805,7 +808,8 @@ function render() {
   if (gate) { $('#main').innerHTML = gate(); return; }
   const player = NET.role === 'player', master = NET.role === 'host';
   if (player && S.tab === 'kampf' && !S.fight) S.tab = 'held'; // … und den Kampf nur, solange er läuft
-  const view = { kampf: viewKampf, helden: viewHelden, held: viewHeld, einst: viewRegler }[S.tab] || viewKampf;
+  if (S.tab === 'einst') S.tab = 'held'; // Regler gibt es nur noch im Meister-Bildschirm
+  const view = { kampf: viewKampf, helden: viewHelden, held: viewHeld }[S.tab] || viewKampf;
   $('#main').innerHTML = view();
   document.querySelectorAll('nav button').forEach(b => {
     b.classList.toggle('on', b.dataset.tab === S.tab);
@@ -842,6 +846,32 @@ const actions = {
     if (selSheet) setTimeout(() => document.querySelector('.sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
   },
   hpedit(c) { hpDialog(c); return 'keep'; },
+  // Kampf starten: alle Spieler springen auf „Kampf“, dann verteilt der Meister die Initiative
+  fightstart() {
+    if (NET.role === 'player') return 'keep';
+    all().forEach(c => { c.init = null; });
+    S.round = 1;
+    S.turnId = null;
+    S.fight = true;
+    S.tab = 'kampf';
+    window.scrollTo(0, 0);
+    setTimeout(() => sfx('fight'), 120);
+    buzz([80, 60, 80, 60, 200]);
+  },
+  // Initiative-Phase: alle (oder nur die noch fehlenden) würfeln
+  rollall(_, b) {
+    const onlyMissing = b.dataset.missing === '1';
+    all().forEach(c => { if (!onlyMissing || c.init == null) c.init = d20() + num(c.initBonus); });
+    buzz(30);
+  },
+  rollone(c) { c.init = d20() + num(c.initBonus); buzz(15); },
+  begin() {
+    all().forEach(c => { if (c.init == null) c.init = d20() + num(c.initBonus); }); // wer noch keine hat, würfelt automatisch
+    S.round = 1;
+    S.turnId = null;
+    advance(1);
+    buzz([60, 40, 120]);
+  },
   roll() {
     if (S.fight && !confirm('Initiative für alle neu würfeln und bei Runde 1 beginnen?')) return;
     const starting = !S.fight;
@@ -1007,7 +1037,7 @@ function importFile(file) {
       if (!d || !Array.isArray(d.players)) throw new Error('Keine Dannschn-Datei');
       if (!confirm('Gespeicherte Daten durch diese Datei ersetzen?')) return;
       S = normalize(d);
-      S.tab = 'einst';
+      S.tab = 'held';
       save(); render();
       alert('Daten geladen.');
     } catch (err) {
@@ -1341,7 +1371,10 @@ function viewWait() {
 
 function viewLobby() {
   const hs = heroes();
-  return `<div class="card net">
+  return `${S.fight
+      ? '<button data-tab="kampf" class="primary wide fightbtn">⚔ Zum laufenden Kampf</button>'
+      : '<button data-act="fightstart" class="primary wide fightbtn">⚔ Kampf starten!</button>'}
+  <div class="card net">
     <p class="hint">Code für deine Spieler</p>
     <div class="bigcode">${esc(NET.code)}</div>
     <p class="hint">${esc(NET.status)}</p>
@@ -1354,6 +1387,8 @@ function viewLobby() {
       <div class="assign">${hs.map(h => `<button data-act="assign" data-p="${i}" data-hero="${h.id}" class="${p.heroId === h.id ? 'primary' : ''}">${esc(h.name)}</button>`).join('')}</div>
     </div>`).join('') : '<p class="empty">Noch niemand beigetreten.</p>'}
   <button data-act="heal" class="primary wide healbtn">♥ Alle heilen</button>
+  <h2>Regler</h2>
+  ${viewRegler()}
   <button data-act="unhost" class="danger wide">Hosting beenden</button>
   <p class="hint">Lass die App beim Spielen offen – du bist der Treffpunkt für alle.</p>`;
 }

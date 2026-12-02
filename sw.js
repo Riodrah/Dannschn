@@ -1,5 +1,5 @@
 // Offline-Unterstützung: Netzwerk zuerst, sonst aus dem Cache.
-const CACHE = 'dannschn-v13';
+const CACHE = 'dannschn-v14';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
   'icon-maskable-512.png', 'apple-touch-icon.png', 'favicon-32.png'];
 // Pixelschriften und Mehrspieler-Bibliothek gleich mit speichern (klappt nur online – Fehler werden ignoriert)
