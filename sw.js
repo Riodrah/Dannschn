@@ -1,5 +1,5 @@
 // Offline-Unterstützung: Netzwerk zuerst, sonst aus dem Cache.
-const CACHE = 'dannschn-v6';
+const CACHE = 'dannschn-v7';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -268,6 +268,8 @@ input.init {
   animation: floatUp .9s steps(12) forwards;
 }
 .floatheart .pxheart { width: 100%; height: 100%; }
+.floatskull { width: 28px; height: 28px; animation-duration: 1.6s; animation-timing-function: steps(16); }
+.pxskull { width: 16px; height: 16px; }
 @keyframes floatUp {
   0%   { opacity: 0; transform: translate(-50%, -50%) scale(calc(var(--s) * .4)) rotate(var(--r)); }
   15%  { opacity: 1; transform: translate(-50%, -90%) scale(var(--s)) rotate(var(--r)); }

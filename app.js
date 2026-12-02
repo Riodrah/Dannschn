@@ -132,7 +132,7 @@ function bar(c, tappable = true) {
   return `<div class="bar ${tappable ? 'tap' : ''} ${cls}" role="meter" aria-valuemin="0" aria-valuemax="${c.maxHp}" aria-valuenow="${c.hp}"
       ${tappable ? 'title="Links tippen: −1 LP · Rechts tippen: +1 LP"' : ''}>
     <div class="fill" style="width:${pct}%"></div>${tp ? `<div class="temp" style="width:${tp}%"></div>` : ''}
-    <span>${pxHeart(false)}${label}</span></div>`;
+    <span>${c.hp <= 0 ? pxSkull() : pxHeart(false)}${label}</span></div>`;
 }
 
 /* ---------- Pixel-Grafiken ---------- */
@@ -150,6 +150,17 @@ const HEART_BROKEN = ['.GG.GG.', 'GGG.GGG', 'GG.GGGG', '.GG.GG.', '..G.G..', '..
 const pxHeart = broken => broken
   ? pixels(HEART_BROKEN, { G: '#8a8a94' }, 'pxheart')
   : pixels(HEART, { R: '#e0302a', W: '#ffd6d0' }, 'pxheart');
+
+const SKULL = [
+  '.WWWWW.',
+  'WWWWWWW',
+  'WKKWKKW',
+  'WKKWKKW',
+  'WWWKWWW',
+  '.WWWWW.',
+  '.W.W.W.'
+];
+const pxSkull = () => pixels(SKULL, { W: '#efe3c2', K: '#1a0f0a' }, 'pxheart pxskull');
 
 const SHIELD = [
   'KKKKKKKKKKKK',
@@ -236,6 +247,8 @@ const SFX = {
   open:  [[392, 0, .04], [523, .05, .04], [659, .1, .06]],
   close: [[659, 0, .04], [523, .05, .04], [392, .1, .06]],
   full:  [[1568, 0, .06, 'square', .05], [2093, .06, .45, 'triangle', .14], [3136, .06, .3, 'triangle', .04]],
+  // K.O.: absteigende Töne und ein dumpfer Aufprall
+  ko:    [[392, 0, .09], [311, .1, .09], [247, .2, .09], [196, .3, .4, 'triangle', .15], [98, .3, .4, 'square', .05], ['noise', .3, .15]],
   join:  [[392, 0, .07], [523, .08, .07], [659, .16, .07], [784, .24, .18, 'triangle', .12]]
 };
 
@@ -315,7 +328,8 @@ function hpDialog(c) {
     if (!b && e.target !== d) return;
     const k = b ? b.dataset.dlg : 'x';
     const v = Math.max(0, num(d.querySelector('#dlgVal').value, 0));
-    if (k === '-') { changeHp(c, -v); pop(false); buzz(30); }
+    const was = c.hp;
+    if (k === '-') { changeHp(c, -v); if (was > 0 && c.hp <= 0) sfx('ko'); else pop(false); buzz(30); }
     else if (k === '+') { changeHp(c, v); pop(true); buzz(30); }
     else if (k === '=') { c.hp = clamp(v, 0, c.maxHp); sfx('click'); }
     else sfx('close');
@@ -396,6 +410,16 @@ document.addEventListener('mousedown', e => {
   if (isNumInput(e.target) && zoneOf(e.target, e.clientX)) e.preventDefault();
 });
 
+// Totenkopf, der beim K.O. langsam aufsteigt
+function floatSkull(x, y) {
+  const el = document.createElement('div');
+  el.className = 'floatheart floatskull';
+  el.innerHTML = pxSkull();
+  el.style.cssText = `left:${x}px;top:${y}px;--s:1.5;--r:${(Math.random() * 16 - 8).toFixed(0)}deg;--dx:0px`;
+  document.body.appendChild(el);
+  el.addEventListener('animationend', () => el.remove());
+}
+
 function tapBar(barEl, e) {
   const host = barEl.closest('[data-id]');
   const c = host && find(host.dataset.id);
@@ -411,6 +435,7 @@ function tapBar(barEl, e) {
   floatHeart(x, y, heal);
   pop(heal, c.maxHp > 0 ? c.hp / c.maxHp : 0);
   if (heal && before < c.maxHp && c.hp >= c.maxHp) setTimeout(() => sfx('full'), 90); // Pling: Balken voll!
+  if (!heal && before > 0 && c.hp <= 0) { floatSkull(x, y); setTimeout(() => sfx('ko'), 90); buzz([60, 40, 120]); return; } // K.O.!
   buzz(8);
 }
 
