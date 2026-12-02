@@ -134,6 +134,35 @@ input.stepped { animation: stepflash .18s steps(2); }
 }
 .floattext.minus { color: #ff6b5a; }
 
+[hidden] { display: none !important; }
+
+/* Mehrspieler */
+.card.net { text-align: center; }
+.bigcode {
+  font-family: var(--px-title); font-size: 2rem; color: var(--gold); letter-spacing: 8px;
+  text-shadow: 3px 3px 0 var(--blood), 5px 5px 0 #000; margin: 8px 0 12px;
+}
+.netrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
+.netrow b { color: var(--gold); font-weight: normal; }
+.pname { font-weight: normal; font-size: 1.3rem; color: var(--gold); }
+.assign { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 4px; }
+.assign button { font-size: 1rem; min-height: 44px; flex-direction: column; gap: 0; }
+.assign button.taken { opacity: .6; }
+.assign small { color: var(--muted); font-size: .85rem; text-transform: none; }
+input.code { font-family: var(--px-title); letter-spacing: 8px; text-transform: uppercase; font-size: 1.1rem; min-height: 58px; text-align: center; }
+.init.ro {
+  width: 58px; min-height: 50px; display: grid; place-items: center; flex: none;
+  font-family: var(--px-title); font-size: .9rem; color: var(--gold);
+  background: var(--dark); box-shadow: inset 3px 3px 0 #000, 0 0 0 2px #000;
+}
+.owner { color: var(--gold) !important; }
+.hint.left { text-align: left; }
+.tile.mine { margin-bottom: 14px; }
+.tile.mine .bar { height: 64px; }
+.tile.mine .bar span { font-size: 1.6rem; }
+.card.comb.mine { box-shadow: inset 0 0 0 2px #000, inset 0 0 0 4px var(--gold), inset 6px 0 0 var(--hero), 4px 4px 0 #000; }
+nav button { font-size: .9rem; }
+
 /* Retro-Fenster */
 .modal {
   position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px;

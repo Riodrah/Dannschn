@@ -22,12 +22,15 @@ const newPlayer = i => ({
 const defaults = () => ({
   settings: {
     playerCount: 4, fontScale: 100, lowHp: 25,
-    light: false, enemyNumbers: true, skipDown: true, vibrate: true, sound: true,
+    light: false, enemyNumbers: true, skipDown: true, vibrate: true, sound: true, fullscreen: true,
     attrNames: [...DEF_ATTRS]
   },
   players: [0, 1, 2, 3].map(newPlayer),
   enemies: [],
   templates: {},
+  assign: {},   // Spielername -> Charakter (für automatisches Wieder-Zuweisen)
+  draft: {},    // halb ausgefülltes Gegner-Formular
+  sel: null,    // offener Charakterbogen
   round: 1,
   turnId: null,
   tab: 'kampf'
@@ -40,6 +43,8 @@ function normalize(d) {
   while (s.players.length < 4) s.players.push(newPlayer(s.players.length));
   s.enemies = Array.isArray(d.enemies) ? d.enemies : [];
   s.templates = d.templates && typeof d.templates === 'object' ? d.templates : {};
+  s.assign = d.assign && typeof d.assign === 'object' ? d.assign : {};
+  s.draft = d.draft && typeof d.draft === 'object' ? d.draft : {};
   // Rüstung liegt immer zwischen 0 und 10
   [...s.players, ...s.enemies, ...Object.values(s.templates)].forEach(x => { x.ac = clamp(num(x.ac, 5), 0, 10); });
   return s;
@@ -54,8 +59,25 @@ function load() {
 }
 
 let S = load();
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
-let selSheet = null; // welcher Charakterbogen gerade offen ist
+
+/* Mehrspieler-Zustand (Details weiter unten im Abschnitt „Mehrspieler“) */
+const NET = { role: null, peer: null, conns: [], conn: null, code: '', name: '', myId: null, status: '', lastEdit: 0 };
+let LOCAL = null; // eigene Daten des Spielers, solange er bei einem Spielleiter mitspielt
+const LOCAL_KEYS = ['fontScale', 'light', 'sound', 'vibrate', 'fullscreen'];
+const SHARED_KEYS = ['playerCount', 'lowHp', 'enemyNumbers', 'skipDown', 'attrNames'];
+
+function save() {
+  if (NET.role === 'player') {
+    // Spieler: eigene Anzeige-Einstellungen lokal merken, Charakter an den Spielleiter schicken
+    LOCAL_KEYS.forEach(k => { LOCAL.settings[k] = S.settings[k]; });
+    localStorage.setItem(KEY, JSON.stringify(LOCAL));
+    netSendHero();
+    return;
+  }
+  localStorage.setItem(KEY, JSON.stringify(S));
+  if (NET.role === 'host') netBroadcastSoon();
+}
+let selSheet = S.sel || null; // welcher Charakterbogen gerade offen ist
 
 /* ---------- Teilnehmer & Reihenfolge ---------- */
 const heroes = () => S.players.slice(0, S.settings.playerCount);
@@ -100,15 +122,15 @@ function advance(dir) {
 }
 
 /* ---------- Bausteine ---------- */
-function bar(c) {
+function bar(c, tappable = true) {
   const pct = c.maxHp > 0 ? clamp(c.hp / c.maxHp * 100, 0, 100) : 0;
   const tp = c.maxHp > 0 ? clamp((c.temp || 0) / c.maxHp * 100, 0, 100) : 0;
   const cls = c.hp <= 0 ? 'down' : pct <= S.settings.lowHp ? 'bad' : pct <= 50 ? 'warn' : 'good';
   const hidden = isEnemy(c) && !S.settings.enemyNumbers;
   // Nur die aktuellen Lebenspunkte als Zahl
   const label = hidden ? (c.hp <= 0 ? 'besiegt' : '') : String(c.hp);
-  return `<div class="bar tap ${cls}" role="meter" aria-valuemin="0" aria-valuemax="${c.maxHp}" aria-valuenow="${c.hp}"
-      title="Links tippen: −1 LP · Rechts tippen: +1 LP">
+  return `<div class="bar ${tappable ? 'tap' : ''} ${cls}" role="meter" aria-valuemin="0" aria-valuemax="${c.maxHp}" aria-valuenow="${c.hp}"
+      ${tappable ? 'title="Links tippen: −1 LP · Rechts tippen: +1 LP"' : ''}>
     <div class="fill" style="width:${pct}%"></div>${tp ? `<div class="temp" style="width:${tp}%"></div>` : ''}
     <span>${pxHeart(false)}${label}</span></div>`;
 }
@@ -164,6 +186,19 @@ const NAV_ICONS = {
     'B....G.....'
   ], { S: '#c9ced8', W: '#ffffff', G: '#e8b93c', B: '#7a4a1e' }, 'ico'),
   shield: pixels(SHIELD, SHIELD_COLORS, 'ico'),
+  helmet: pixels([
+    '.....R.....',
+    '...KKRKK...',
+    '..KSSSSSK..',
+    '.KSWSSSSSK.',
+    '.KSSSSSSSK.',
+    '.KKKKKKKKK.',
+    '.KSDDDDDSK.',
+    '.KSSSSSSSK.',
+    '.KSSKSKSSK.',
+    '..KSSSSSK..',
+    '...KKKKK...'
+  ], { K: '#1c2028', S: '#c9ced8', W: '#ffffff', D: '#1c2028', R: '#c0302a' }, 'ico'),
   sliders: pixels([
     '...GG......',
     'BBBGGBBBBBB',
@@ -199,7 +234,9 @@ const SFX = {
   end:   [[523, 0, .09], [392, .1, .09], [330, .2, .09], [262, .3, .25, 'triangle', .12]],
   rest:  [[523, 0, .07], [659, .08, .07], [784, .16, .07], [1047, .24, .2, 'triangle', .12]],
   open:  [[392, 0, .04], [523, .05, .04], [659, .1, .06]],
-  close: [[659, 0, .04], [523, .05, .04], [392, .1, .06]]
+  close: [[659, 0, .04], [523, .05, .04], [392, .1, .06]],
+  full:  [[1568, 0, .06, 'square', .05], [2093, .06, .45, 'triangle', .14], [3136, .06, .3, 'triangle', .04]],
+  join:  [[392, 0, .07], [523, .08, .07], [659, .16, .07], [784, .24, .18, 'triangle', .12]]
 };
 
 function audio() {
@@ -289,7 +326,7 @@ function hpDialog(c) {
 }
 
 const ACT_SOUND = {
-  hpedit: 'open',
+  hpedit: 'open', host: 'open', join: 'open', rejoin: 'open', leave: 'close', unhost: 'end',
   next: 'next', prev: 'prev', roll: 'roll', addEnemy: 'add', delEnemy: 'del', deltpl: 'del',
   end: 'end', rest: 'rest', reset: 'del'
 };
@@ -337,6 +374,7 @@ function stepInput(input, dir, x, y) {
   floatText(x, y, dir > 0 ? '+1' : '-1', dir > 0);
   pop(dir > 0);
   buzz(8);
+  updateDraft(input);
   // Felder aus Charakterbogen/Kampf übernehmen und speichern
   if (input.dataset.f || input.dataset.s) input.dispatchEvent(new Event('change', { bubbles: true }));
 }
@@ -365,33 +403,44 @@ function tapBar(barEl, e) {
   const r = barEl.getBoundingClientRect();
   const x = e.clientX || r.left + r.width / 2, y = e.clientY || r.top + r.height / 2;
   const heal = x > r.left + r.width / 2;
+  const before = c.hp;
   changeHp(c, heal ? 1 : -1);
   save();
   barEl.outerHTML = bar(c); // nur den Balken neu zeichnen – schnell und ohne Flackern
   host.classList.toggle('isdown', c.hp <= 0);
   floatHeart(x, y, heal);
   pop(heal, c.maxHp > 0 ? c.hp / c.maxHp : 0);
+  if (heal && before < c.maxHp && c.hp >= c.maxHp) setTimeout(() => sfx('full'), 90); // Pling: Balken voll!
   buzz(8);
 }
 
 /* ---------- Ansichten ---------- */
 function combCard(c, current) {
   const e = isEnemy(c);
-  return `<div class="card comb ${e ? 'enemy' : 'hero'} ${current ? 'current' : ''} ${c.hp <= 0 ? 'isdown' : ''}" data-id="${c.id}">
+  const ro = NET.role === 'player';          // Spieler sehen den Kampf nur an …
+  const mine = ro && c.id === NET.myId;      // … außer ihren eigenen Helden
+  return `<div class="card comb ${e ? 'enemy' : 'hero'} ${current ? 'current' : ''} ${c.hp <= 0 ? 'isdown' : ''} ${mine ? 'mine' : ''}" data-id="${c.id}">
     <div class="head">
-      <input class="init" type="number" inputmode="numeric" data-f="init" value="${c.init ?? ''}" placeholder="Ini" aria-label="Initiative">
+      ${ro ? `<div class="init ro">${c.init ?? '–'}</div>`
+           : `<input class="init" type="number" inputmode="numeric" data-f="init" value="${c.init ?? ''}" placeholder="Ini" aria-label="Initiative">`}
       <div class="title"><b>${esc(c.name)}</b><small>${e ? 'Gegner' : esc(c.cls || 'Held')} · Ini ${c.initBonus >= 0 ? '+' : ''}${c.initBonus}</small></div>
       ${shield(c.ac)}
-      <button class="icon" data-act="hpedit" aria-label="LP-Wert eingeben">±</button>
-      ${e ? '<button class="icon" data-act="delEnemy" aria-label="Gegner entfernen">✕</button>' : ''}
+      ${!ro || mine ? '<button class="icon" data-act="hpedit" aria-label="LP-Wert eingeben">±</button>' : ''}
+      ${e && !ro ? '<button class="icon" data-act="delEnemy" aria-label="Gegner entfernen">✕</button>' : ''}
     </div>
-    ${bar(c)}
+    ${bar(c, !ro || mine)}
   </div>`;
 }
 
 function viewKampf() {
   const list = order();
   const tpl = Object.entries(S.templates);
+  if (NET.role === 'player') {
+    return `<section class="toolbar"><div class="round">Runde <b>${S.round}</b></div></section>
+      <div class="list">${list.map(c => combCard(c, c.id === S.turnId)).join('') || '<p class="empty">Noch keine Daten vom Spielleiter.</p>'}</div>`;
+  }
+  const dr = S.draft || {};
+  const dv = (k, def) => esc(dr[k] ?? def);
   return `
   <section class="toolbar">
     <div class="round">Runde <b>${S.round}</b></div>
@@ -406,12 +455,12 @@ function viewKampf() {
 
   <h2>Gegner hinzufügen</h2>
   <div class="card">
-    <label>Name<input id="eName" placeholder="z. B. Goblin" autocomplete="off"></label>
+    <label>Name<input id="eName" placeholder="z. B. Goblin" autocomplete="off" value="${dv('eName', '')}"></label>
     <div class="grid4">
-      <label>LP<input id="eHp" type="number" inputmode="numeric" value="10" min="1"></label>
-      <label>Rüstung<input id="eAc" type="number" inputmode="numeric" value="5" min="0" max="10"></label>
-      <label>Init-Bonus<input id="eIni" type="number" inputmode="numeric" value="0"></label>
-      <label>Anzahl<input id="eN" type="number" inputmode="numeric" value="1" min="1" max="20"></label>
+      <label>LP<input id="eHp" type="number" inputmode="numeric" value="${dv('eHp', 10)}" min="1"></label>
+      <label>Rüstung<input id="eAc" type="number" inputmode="numeric" value="${dv('eAc', 5)}" min="0" max="10"></label>
+      <label>Init-Bonus<input id="eIni" type="number" inputmode="numeric" value="${dv('eIni', 0)}"></label>
+      <label>Anzahl<input id="eN" type="number" inputmode="numeric" value="${dv('eN', 1)}" min="1" max="20"></label>
     </div>
     <button data-act="addEnemy" class="primary wide">+ Hinzufügen</button>
     ${tpl.length ? `<div class="chips">${tpl.map(([n, t]) => `<span class="chip">
@@ -421,24 +470,26 @@ function viewKampf() {
   </div>`;
 }
 
-function heroTile(p) {
-  return `<div class="card hero tile ${p.id === selSheet ? 'sel' : ''} ${p.hp <= 0 ? 'isdown' : ''}" data-id="${p.id}">
+function heroTile(p, mine = false) {
+  const owner = NET.role === 'host' ? NET.conns.find(x => x.heroId === p.id) : null;
+  return `<div class="card hero tile ${mine ? 'mine' : ''} ${p.id === selSheet && !mine ? 'sel' : ''} ${p.hp <= 0 ? 'isdown' : ''}" data-id="${p.id}">
     <div class="head">
-      <div class="title"><b>${esc(p.name)}</b><small>${esc(p.cls || 'Klasse ?')} · St. ${p.level}</small></div>
+      <div class="title"><b>${esc(p.name)}</b><small>${esc(p.cls || 'Klasse ?')} · St. ${p.level}</small>
+        ${owner ? `<small class="owner">◆ ${esc(owner.name)}</small>` : ''}</div>
       ${shield(p.ac)}
     </div>
     ${bar(p)}
     <div class="actions">
       <button data-act="hpedit" aria-label="LP-Wert eingeben">± Wert</button>
-      <button data-act="sheet">Bogen</button>
+      ${mine ? '' : '<button data-act="sheet">Bogen</button>'}
     </div>
   </div>`;
 }
 
-function heroSheet(p) {
+function heroSheet(p, mine = false) {
   const names = S.settings.attrNames;
   return `<div class="card hero sheet" data-id="${p.id}">
-    <div class="head"><h3>Charakterbogen</h3><button class="icon" data-act="sheet" aria-label="Bogen schließen">✕</button></div>
+    <div class="head"><h3>Charakterbogen</h3>${mine ? '' : '<button class="icon" data-act="sheet" aria-label="Bogen schließen">✕</button>'}</div>
     <div class="grid2">
       ${fld('Name', 'name', p.name, 'text')}${fld('Klasse / Volk', 'cls', p.cls, 'text')}
       ${fld('Stufe', 'level', p.level, 'number', 'min="1"')}${fld('Rüstung (0–10)', 'ac', p.ac, 'number', 'min="0" max="10"')}
@@ -456,7 +507,7 @@ function viewHelden() {
   const hs = heroes();
   const open = hs.find(p => p.id === selSheet);
   return `<div class="row gap"><button data-act="rest">Lange Rast – alle heilen</button></div>
-    <div class="heroes">${hs.map(heroTile).join('')}</div>
+    <div class="heroes">${hs.map(p => heroTile(p)).join('')}</div>
     ${open ? heroSheet(open) : '<p class="hint">Balken links antippen: −1 LP · rechts antippen: +1 LP</p>'}`;
 }
 
@@ -465,6 +516,11 @@ function viewRegler() {
   const rng = (l, k, min, max, unit = '') => `<label class="range">${l} <b id="v_${k}">${s[k]}${unit}</b>
     <input type="range" min="${min}" max="${max}" data-s="${k}" data-unit="${unit}" value="${s[k]}"></label>`;
   const tog = (l, k) => `<label class="toggle"><span>${l}</span><input type="checkbox" data-s="${k}" ${s[k] ? 'checked' : ''}></label>`;
+  if (NET.role === 'player') {
+    return `<div class="card">${rng('Schriftgröße', 'fontScale', 80, 140, '%')}</div>
+      <div class="card">${tog('Helles Design', 'light')}${tog('Vollbild', 'fullscreen')}${tog('Klick-Sound', 'sound')}${tog('Vibration beim Tippen', 'vibrate')}</div>
+      <p class="hint">Die übrigen Regler stellt der Spielleiter ein.</p>`;
+  }
   return `
   <div class="card">
     ${rng('Anzahl Spieler', 'playerCount', 1, 4)}
@@ -473,6 +529,7 @@ function viewRegler() {
   </div>
   <div class="card">
     ${tog('Helles Design', 'light')}
+    ${tog('Vollbild', 'fullscreen')}
     ${tog('Gegner-LP als Zahl zeigen', 'enemyNumbers')}
     ${tog('Besiegte Gegner beim Zug überspringen', 'skipDown')}
     ${tog('Klick-Sound', 'sound')}
@@ -508,18 +565,35 @@ function render() {
     if (host) sel = `[data-id="${host.dataset.id}"] [data-f="${a.dataset.f}"]` + (a.dataset.i ? `[data-i="${a.dataset.i}"]` : '');
   }
   applySettings();
-  const view = { kampf: viewKampf, helden: viewHelden, einst: viewRegler }[S.tab] || viewKampf;
+  if (NET.role === 'player' && S.tab === 'helden') S.tab = 'held'; // Spieler sehen die Gruppe nicht
+  const view = { kampf: viewKampf, helden: viewHelden, held: viewHeld, einst: viewRegler }[S.tab] || viewKampf;
   $('#main').innerHTML = view();
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  document.querySelectorAll('nav button').forEach(b => {
+    b.classList.toggle('on', b.dataset.tab === S.tab);
+    b.hidden = NET.role === 'player' && b.dataset.tab === 'helden';
+  });
   const cur = find(S.turnId);
-  $('#sub').textContent = cur ? `Runde ${S.round} · am Zug: ${cur.name}` : `${heroes().length} Helden · ${S.enemies.length} Gegner`;
+  const net = NET.role === 'host' ? ` · ◆ ${NET.code} ${NET.conns.length}/4` : NET.role === 'player' ? ` · ◆ ${NET.code}` : '';
+  $('#sub').textContent = (cur ? `Runde ${S.round} · am Zug: ${cur.name}` : `${heroes().length} Helden · ${S.enemies.length} Gegner`) + net;
   if (sel) { const el = document.querySelector(sel); if (el) el.focus(); }
 }
 
 /* ---------- Aktionen ---------- */
 const actions = {
+  host() { hostGame(); return 'keep'; },
+  join() {
+    const name = $('#jName').value.trim();
+    localStorage.setItem('dannschn-name', name);
+    joinGame($('#jCode').value, name);
+    return 'keep';
+  },
+  rejoin() { joinGame(NET.code, NET.name); return 'keep'; },
+  leave() { if (!confirm('Spiel verlassen?')) return 'keep'; netStop(); S.tab = 'held'; },
+  unhost() { if (!confirm('Hosting beenden? Alle Spieler werden getrennt.')) return 'keep'; netStop(); },
+  assign(_, b) { const p = NET.conns[+b.dataset.p]; if (p) assignHero(p, b.dataset.hero); },
   sheet(c) {
     selSheet = selSheet === c.id ? null : c.id;
+    S.sel = selSheet;
     if (selSheet) setTimeout(() => document.querySelector('.sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
   },
   hpedit(c) { hpDialog(c); return 'keep'; },
@@ -555,17 +629,13 @@ const actions = {
       });
     }
     S.templates[name] = { hp, ac, initBonus };
+    S.draft = { ...S.draft, eName: '', eN: 1 };
     buzz(20);
   },
   tpl(_, b) {
     const t = S.templates[b.dataset.n];
     if (!t) return;
-    $('#eName').value = b.dataset.n;
-    $('#eHp').value = t.hp;
-    $('#eAc').value = t.ac;
-    $('#eIni').value = t.initBonus;
-    $('#eN').focus();
-    return 'keep';
+    S.draft = { ...S.draft, eName: b.dataset.n, eHp: t.hp, eAc: t.ac, eIni: t.initBonus };
   },
   deltpl(_, b) { delete S.templates[b.dataset.n]; },
   delEnemy(c) {
@@ -688,7 +758,362 @@ function importFile(file) {
   r.readAsText(file);
 }
 
+/* =====================================================================
+   Mehrspieler: Der Spielleiter hostet, bis zu 4 Spieler treten per Code bei.
+   Die Geräte verbinden sich direkt (Peer-to-Peer, WebRTC über PeerJS).
+   Der Spielleiter ist die „Wahrheit“: er schickt den Spielstand an alle,
+   Spieler schicken nur Änderungen an ihrem eigenen Charakter zurück.
+   ===================================================================== */
+const PEER_PREFIX = 'dannschn-rpg-';
+const NET_KEY = 'dannschn-net';
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const HERO_FIELDS = ['name', 'cls', 'level', 'hp', 'maxHp', 'temp', 'ac', 'initBonus', 'attrs', 'notes'];
+const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+let peerLib = null, joinRetries = 0;
+
+function loadPeer() {
+  if (window.Peer) return Promise.resolve();
+  if (!peerLib) {
+    peerLib = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+      s.onload = res;
+      s.onerror = () => { peerLib = null; rej(new Error('Mehrspieler braucht Internet – bitte Verbindung prüfen.')); };
+      document.head.appendChild(s);
+    });
+  }
+  return peerLib;
+}
+
+function netStatus(msg) { NET.status = msg; softRender(); }
+function rememberNet() {
+  if (NET.role) localStorage.setItem(NET_KEY, JSON.stringify({ role: NET.role, code: NET.code, name: NET.name }));
+  else localStorage.removeItem(NET_KEY);
+}
+
+function netStop(keepRemembered) {
+  try { NET.peer && NET.peer.destroy(); } catch (e) { /* egal */ }
+  if (NET.role === 'player' && LOCAL) { S = LOCAL; LOCAL = null; selSheet = S.sel || null; }
+  Object.assign(NET, { role: null, peer: null, conns: [], conn: null, myId: null, status: '' });
+  if (!keepRemembered) localStorage.removeItem(NET_KEY);
+}
+
+/* ---- Spielleiter ---- */
+async function hostGame(code, attempt = 0) {
+  try { await loadPeer(); } catch (e) { return netStatus(e.message); }
+  netStop(true);
+  NET.role = 'host';
+  NET.code = code || newCode();
+  netStatus('Verbinde …');
+  const peer = new window.Peer(PEER_PREFIX + NET.code.toLowerCase());
+  NET.peer = peer;
+  peer.on('open', () => { if (NET.peer !== peer) return; rememberNet(); netStatus('Bereit – Spieler können jetzt beitreten.'); sfx('join'); });
+  peer.on('disconnected', () => { if (NET.peer === peer && !peer.destroyed) peer.reconnect(); });
+  peer.on('error', err => {
+    if (NET.peer !== peer) return;
+    if (err.type === 'unavailable-id') {
+      if (!code) return hostGame();                         // Code zufällig belegt → neuer Code
+      if (attempt < 6) { netStatus('Code wird noch freigegeben …'); return setTimeout(() => NET.role === 'host' && hostGame(code, attempt + 1), 3000); }
+      return netStatus('Der Code ist belegt. Bitte Hosting beenden und neu hosten.');
+    }
+    netStatus('Fehler: ' + (err.message || err.type));
+  });
+  peer.on('connection', conn => {
+    const p = { conn, name: 'Spieler', heroId: null, joined: false };
+    conn.on('data', msg => hostReceive(p, msg));
+    conn.on('close', () => {
+      if (!p.joined) return;
+      NET.conns = NET.conns.filter(x => x !== p);
+      sfx('close');
+      softRender();
+    });
+    conn.on('error', () => {});
+  });
+  render();
+}
+
+function statePayload() {
+  const settings = {};
+  SHARED_KEYS.forEach(k => { settings[k] = S.settings[k]; });
+  return { players: S.players, enemies: S.enemies, round: S.round, turnId: S.turnId, settings };
+}
+function sendState(p) { try { if (p.conn.open) p.conn.send({ t: 'state', heroId: p.heroId, data: statePayload() }); } catch (e) { /* Verbindung weg */ } }
+let bcTimer = null;
+function netBroadcastSoon() { clearTimeout(bcTimer); bcTimer = setTimeout(() => NET.conns.forEach(sendState), 60); }
+
+function sanitizeHero(h) {
+  h.name = String(h.name || 'Ohne Namen').slice(0, 40);
+  h.cls = String(h.cls || '').slice(0, 40);
+  h.notes = String(h.notes || '').slice(0, 5000);
+  h.level = Math.max(1, num(h.level, 1));
+  h.maxHp = Math.max(1, num(h.maxHp, 1));
+  h.hp = clamp(num(h.hp, 0), 0, h.maxHp);
+  h.temp = Math.max(0, num(h.temp, 0));
+  h.ac = clamp(num(h.ac, 5), 0, 10);
+  h.initBonus = num(h.initBonus, 0);
+  h.attrs = (Array.isArray(h.attrs) ? h.attrs : []).slice(0, 6).map(v => num(v, 10));
+  while (h.attrs.length < 6) h.attrs.push(10);
+}
+
+function hostReceive(p, msg) {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.t === 'hello' && !p.joined) {
+    if (NET.conns.length >= 4) { try { p.conn.send({ t: 'full' }); } catch (e) {} setTimeout(() => p.conn.close(), 500); return; }
+    p.joined = true;
+    p.name = String(msg.name || 'Spieler').slice(0, 24);
+    // Name schon bekannt (z. B. nach Verbindungsabbruch)? Dann gleichen Charakter wieder geben
+    const prev = S.assign[p.name];
+    const old = NET.conns.find(x => x.name === p.name);
+    if (old) { NET.conns = NET.conns.filter(x => x !== old); try { old.conn.close(); } catch (e) {} }
+    NET.conns.push(p);
+    if (prev && heroes().some(h => h.id === prev) && !NET.conns.some(x => x !== p && x.heroId === prev)) p.heroId = prev;
+    sendState(p);
+    sfx('join');
+    buzz(60);
+    if (!p.heroId) assignDialog(p); else softRender();
+  } else if (msg.t === 'hero' && p.heroId && msg.hero && typeof msg.hero === 'object') {
+    const h = S.players.find(x => x.id === p.heroId);
+    if (!h) return;
+    HERO_FIELDS.forEach(k => { if (k in msg.hero) h[k] = msg.hero[k]; });
+    sanitizeHero(h);
+    save();
+    softRender();
+  }
+}
+
+function assignHero(p, heroId) {
+  // Hatte schon jemand diesen Charakter? Dann wird er dort gelöst.
+  NET.conns.forEach(x => { if (x !== p && heroId && x.heroId === heroId) { x.heroId = null; sendState(x); } });
+  p.heroId = heroId || null;
+  if (heroId) S.assign[p.name] = heroId;
+  sfx('next');
+  save();
+  sendState(p);
+}
+
+function assignDialog(p) {
+  if (document.querySelector('.modal')) { softRender(); return; } // Zuweisen geht auch unter „Mein Held“
+  const d = document.createElement('div');
+  d.className = 'modal';
+  d.innerHTML = `<div class="card dlg" role="dialog" aria-label="Charakter zuweisen">
+    <h3>Neuer Spieler!</h3>
+    <p class="hint"><b class="pname">${esc(p.name)}</b> ist beigetreten.<br>Welchen Charakter bekommt ${esc(p.name)}?</p>
+    <div class="assign">${heroes().map(h => {
+      const owner = NET.conns.find(x => x !== p && x.heroId === h.id);
+      return `<button data-hero="${h.id}" class="${owner ? 'taken' : ''}">${esc(h.name)}${owner ? `<small>${esc(owner.name)}</small>` : ''}</button>`;
+    }).join('')}</div>
+    <button data-hero="" class="wide">Später</button>
+  </div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click', e => {
+    const b = e.target.closest('[data-hero]');
+    if (!b) return;
+    if (b.dataset.hero) assignHero(p, b.dataset.hero); else sfx('close');
+    d.remove();
+    render();
+  });
+}
+
+/* ---- Spieler ---- */
+async function joinGame(code, name) {
+  code = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(code)) return netStatus('Bitte den 4-stelligen Code vom Spielleiter eingeben.');
+  try { await loadPeer(); } catch (e) { return netStatus(e.message); }
+  netStop(true);
+  LOCAL = S;
+  // Leerer Spielstand, bis der Spielleiter seinen schickt; Anzeige-Einstellungen bleiben eigene
+  S = { ...defaults(), players: [], enemies: [], settings: { ...LOCAL.settings }, tab: LOCAL.tab === 'helden' ? 'held' : LOCAL.tab };
+  NET.role = 'player';
+  NET.code = code;
+  NET.name = String(name || '').trim().slice(0, 24) || 'Spieler';
+  netStatus(`Verbinde mit ${code} …`);
+  const peer = new window.Peer();
+  NET.peer = peer;
+  peer.on('open', () => {
+    if (NET.peer !== peer) return;
+    const conn = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true });
+    NET.conn = conn;
+    conn.on('open', () => {
+      joinRetries = 0;
+      conn.send({ t: 'hello', name: NET.name });
+      rememberNet();
+      netStatus('Verbunden – warte, bis dir der Spielleiter einen Charakter gibt …');
+      sfx('join');
+    });
+    conn.on('data', playerReceive);
+    conn.on('close', () => {
+      if (NET.conn !== conn) return;
+      NET.conn = null;
+      netStatus('Verbindung verloren – versuche neu zu verbinden …');
+      if (joinRetries++ === 0) sfx('end');
+      if (joinRetries < 20) setTimeout(() => { if (NET.role === 'player' && !NET.conn) joinGame(NET.code, NET.name); }, 3000);
+    });
+  });
+  peer.on('disconnected', () => { if (NET.peer === peer && !peer.destroyed) peer.reconnect(); });
+  peer.on('error', err => {
+    if (NET.peer !== peer) return;
+    netStatus(err.type === 'peer-unavailable' ? `Kein Spiel mit dem Code ${code} gefunden. Ist der Spielleiter online?` : 'Fehler: ' + (err.message || err.type));
+  });
+  render();
+}
+
+function playerReceive(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.t === 'full') { netStatus('Das Spiel ist schon voll (4 Spieler).'); return; }
+  if (msg.t !== 'state' || !msg.data) return;
+  const d = msg.data;
+  const mine = S.players.find(p => p.id === NET.myId);
+  // Eigene, gerade getippte Änderungen nicht von einem älteren Stand überschreiben lassen
+  const keepMine = mine && msg.heroId === NET.myId && performance.now() - NET.lastEdit < 1500;
+  S.players = Array.isArray(d.players) ? d.players : [];
+  if (keepMine) { const i = S.players.findIndex(p => p.id === mine.id); if (i >= 0) S.players[i] = mine; }
+  S.enemies = Array.isArray(d.enemies) ? d.enemies : [];
+  S.round = num(d.round, 1);
+  S.turnId = d.turnId || null;
+  if (d.settings) SHARED_KEYS.forEach(k => { if (k in d.settings) S.settings[k] = d.settings[k]; });
+  const before = NET.myId;
+  NET.myId = msg.heroId || null;
+  if (NET.myId && NET.myId !== before) { NET.status = ''; sfx('rest'); buzz(80); }
+  if (!NET.myId) NET.status = 'Verbunden – warte, bis dir der Spielleiter einen Charakter gibt …';
+  softRender();
+}
+
+let heroTimer = null;
+function netSendHero() {
+  NET.lastEdit = performance.now();
+  clearTimeout(heroTimer);
+  heroTimer = setTimeout(() => {
+    const h = S.players.find(p => p.id === NET.myId);
+    if (h && NET.conn && NET.conn.open) NET.conn.send({ t: 'hero', hero: h });
+  }, 80);
+}
+
+/* ---- Reiter „Mein Held“ ---- */
+function viewHeld() {
+  if (NET.role === 'host') return viewLobby();
+  if (NET.role === 'player') {
+    const me = S.players.find(p => p.id === NET.myId);
+    const box = `<div class="card net">
+      <div class="netrow"><span>Spiel <b>${esc(NET.code)}</b> · ${esc(NET.name)}</span>
+        <button data-act="leave" class="danger">Verlassen</button></div>
+      ${NET.status ? `<p class="hint">${esc(NET.status)}</p>` : ''}
+      ${!NET.conn ? '<button data-act="rejoin" class="wide">Neu verbinden</button>' : ''}
+    </div>`;
+    return me ? heroTile(me, true) + heroSheet(me, true) + box : box;
+  }
+  return `
+  <div class="card">
+    <h3>Spielleiter</h3>
+    <p class="hint left">Du hostest das Spiel. Bis zu 4 Spieler treten mit deinem Code bei, und du gibst jedem einen Charakter.</p>
+    <button data-act="host" class="primary wide">Spiel hosten</button>
+  </div>
+  <div class="card">
+    <h3>Spieler</h3>
+    <label>Dein Name<input id="jName" value="${esc(localStorage.getItem('dannschn-name') || '')}" autocomplete="off" maxlength="24" placeholder="z. B. Anna"></label>
+    <label>Code vom Spielleiter<input id="jCode" class="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"></label>
+    <button data-act="join" class="primary wide">Beitreten</button>
+  </div>
+  ${NET.status ? `<p class="hint">${esc(NET.status)}</p>` : ''}`;
+}
+
+function viewLobby() {
+  const hs = heroes();
+  return `<div class="card net">
+    <p class="hint">Code für deine Spieler</p>
+    <div class="bigcode">${esc(NET.code)}</div>
+    <p class="hint">${esc(NET.status)}</p>
+  </div>
+  <h2>Spieler ${NET.conns.length}/4</h2>
+  ${NET.conns.length ? NET.conns.map((p, i) => `<div class="card">
+      <div class="netrow"><b class="pname">${esc(p.name)}</b>
+        <span class="hint">${p.heroId ? 'spielt ' + esc((hs.find(h => h.id === p.heroId) || {}).name || '?') : 'noch kein Charakter'}</span></div>
+      <div class="assign">${hs.map(h => `<button data-act="assign" data-p="${i}" data-hero="${h.id}" class="${p.heroId === h.id ? 'primary' : ''}">${esc(h.name)}</button>`).join('')}</div>
+    </div>`).join('') : '<p class="empty">Noch niemand beigetreten.</p>'}
+  <button data-act="unhost" class="danger wide">Hosting beenden</button>
+  <p class="hint">Lass die App beim Spielen offen – du bist der Treffpunkt für alle.</p>`;
+}
+
+/* Neu zeichnen, aber nicht, während jemand gerade tippt */
+let pendingRender = false;
+const isTyping = () => {
+  const a = document.activeElement;
+  return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['range', 'checkbox', 'file'].includes(a.type)));
+};
+function softRender() { if (isTyping()) pendingRender = true; else render(); }
+document.addEventListener('focusout', () => {
+  if (pendingRender) setTimeout(() => { if (!isTyping() && pendingRender) { pendingRender = false; render(); } }, 0);
+});
+
+/* =====================================================================
+   App-Gefühl: Vollbild, Zurück-Taste abfangen, alles merken
+   ===================================================================== */
+const standalone = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone;
+
+function goFullscreen() {
+  if (!S.settings.fullscreen || standalone() || document.fullscreenElement || !document.fullscreenEnabled) return;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+}
+
+// Zurück-Taste: statt die App zu schließen, erst Fenster zu, sonst zum Kampf-Reiter
+let backArmed = false;
+function armBack() {
+  if (backArmed) return;
+  history.pushState({ dannschn: 1 }, '');
+  backArmed = true;
+}
+window.addEventListener('popstate', () => {
+  backArmed = false;
+  const modal = document.querySelector('.modal');
+  if (modal) { modal.remove(); sfx('close'); render(); }
+  else if (selSheet && S.tab === 'helden') { selSheet = null; S.sel = null; sfx('close'); save(); render(); }
+  else if (S.tab !== 'kampf') { S.tab = 'kampf'; sfx('tab'); save(); render(); window.scrollTo(0, 0); }
+  else sfx('click');
+  armBack();
+});
+
+// Bei jeder Berührung: Vollbild und Zurück-Schutz (Browser erlauben beides nur nach einer Berührung)
+document.addEventListener('pointerdown', () => { armBack(); goFullscreen(); }, true);
+
+// Halb ausgefülltes Gegner-Formular merken
+const DRAFT_IDS = ['eName', 'eHp', 'eAc', 'eIni', 'eN'];
+function updateDraft(el) {
+  if (!DRAFT_IDS.includes(el.id) || NET.role === 'player') return;
+  S.draft = { ...S.draft, [el.id]: el.value };
+  localStorage.setItem(KEY, JSON.stringify(S));
+}
+document.addEventListener('input', e => updateDraft(e.target));
+
+// Scroll-Position je Reiter merken
+const SCROLL_KEY = 'dannschn-scroll';
+let scrollSave = null;
+window.addEventListener('scroll', () => {
+  clearTimeout(scrollSave);
+  scrollSave = setTimeout(() => {
+    const all = JSON.parse(sessionStorage.getItem(SCROLL_KEY) || '{}');
+    all[S.tab] = Math.round(window.scrollY);
+    sessionStorage.setItem(SCROLL_KEY, JSON.stringify(all));
+  }, 150);
+}, { passive: true });
+
+// Geht die App in den Hintergrund: sofort sichern. Kommt sie zurück: Verbindung prüfen.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { save(); return; }
+  if (NET.role === 'host' && NET.peer && (NET.peer.destroyed || NET.peer.disconnected)) {
+    if (NET.peer.destroyed) hostGame(NET.code); else NET.peer.reconnect();
+  }
+  if (NET.role === 'player' && !(NET.conn && NET.conn.open)) joinGame(NET.code, NET.name);
+});
+window.addEventListener('pagehide', () => save());
+
 render();
+try { window.scrollTo(0, JSON.parse(sessionStorage.getItem(SCROLL_KEY) || '{}')[S.tab] || 0); } catch (e) { /* egal */ }
+
+// War vorher ein Mehrspieler-Spiel aktiv? Dann automatisch wieder verbinden.
+try {
+  const saved = JSON.parse(localStorage.getItem(NET_KEY) || 'null');
+  if (saved && saved.role === 'host' && saved.code) hostGame(saved.code);
+  else if (saved && saved.role === 'player' && saved.code) joinGame(saved.code, saved.name);
+} catch (e) { /* egal */ }
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
