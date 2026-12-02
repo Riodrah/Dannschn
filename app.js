@@ -8,7 +8,6 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (v, d = 0) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : d; };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const mod = v => { const m = Math.floor((v - 10) / 2); return (m >= 0 ? '+' : '') + m; };
 const d20 = () => 1 + Math.floor(Math.random() * 20);
 
 const DEF_ATTRS = ['STÄ', 'GES', 'KON', 'INT', 'WEI', 'CHA'];
@@ -795,20 +794,17 @@ function heroTile(p, mine = false) {
 function heroSheet(p, mine = false) {
   const names = S.settings.attrNames;
   const L = NET.role === 'player' ? ' disabled' : ''; // nur der Meister legt Werte fest
-  const O = NET.role === 'player' && p.id !== NET.myId ? ' disabled' : ''; // fremde Helden: nur ansehen
   return `<div class="card hero sheet" data-id="${p.id}">
     <div class="head"><h3>Charakterbogen</h3>${mine ? '' : '<button class="icon" data-act="sheet" aria-label="Bogen schließen">✕</button>'}</div>
     <div class="grid2">
       ${fld('Name', 'name', p.name, 'text', L)}${fld('Klasse / Volk', 'cls', p.cls, 'text', L)}
-      ${fld('Stufe', 'level', p.level, 'number', 'min="1"' + L)}${fld('Rüstung (0–10)', 'ac', p.ac, 'number', 'min="0" max="10"' + L)}
-      ${fld('LP aktuell', 'hp', p.hp, 'number', `min="0" max="${p.maxHp}"` + O)}${fld('LP maximal', 'maxHp', p.maxHp, 'number', 'min="1"' + L)}
-      ${fld('Mana aktuell', 'mp', p.mp, 'number', `min="0" max="${p.maxMp}"` + O)}${fld('Mana maximal', 'maxMp', p.maxMp, 'number', 'min="0"' + L)}
-      ${fld('Aktionspunkte (0–10)', 'ap', p.ap, 'number', 'min="0" max="10"' + L)}${fld('Temporäre LP', 'temp', p.temp, 'number', 'min="0"' + L)}
+      ${fld('Stufe', 'level', p.level, 'number', 'min="1"' + L)}${fld('Rüstung', 'ac', p.ac, 'number', 'min="0" max="10"' + L)}
+      ${fld('LP maximal', 'maxHp', p.maxHp, 'number', 'min="1"' + L)}${fld('Mana maximal', 'maxMp', p.maxMp, 'number', 'min="0"' + L)}
+      ${fld('Aktionspunkte', 'ap', p.ap, 'number', 'min="0" max="10"' + L)}
       ${fld('Initiative-Bonus', 'initBonus', p.initBonus, 'number', L)}
     </div>
     <div class="attrs">${names.map((a, i) => `<label class="attr"><span>${esc(a)}</span>
-      <input type="number" inputmode="numeric" data-f="attr" data-i="${i}" value="${p.attrs[i] ?? 10}"${L} aria-label="${esc(a)}">
-      <em>${mod(p.attrs[i] ?? 10)}</em></label>`).join('')}</div>
+      <input type="number" inputmode="numeric" data-f="attr" data-i="${i}" value="${p.attrs[i] ?? 10}"${L} aria-label="${esc(a)}"></label>`).join('')}</div>
     <label>Notizen, Ausrüstung, Zauber …<textarea data-f="notes" rows="6"${L}>${esc(p.notes)}</textarea></label>
   </div>`;
 }
