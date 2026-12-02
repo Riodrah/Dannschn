@@ -50,7 +50,7 @@ function normalize(d) {
   // Rüstung liegt immer zwischen 0 und 10
   [...s.players, ...s.enemies, ...Object.values(s.templates)].forEach(x => { x.ac = clamp(num(x.ac, 5), 0, 10); });
   // Mana und Aktionspunkte der Helden
-  s.players.forEach(p => { p.maxMp = Math.max(1, num(p.maxMp, 10)); p.mp = clamp(num(p.mp, p.maxMp), 0, p.maxMp); p.ap = clamp(num(p.ap, 3), 0, 10); });
+  s.players.forEach(p => { p.maxMp = Math.max(0, num(p.maxMp, 10)); p.mp = clamp(num(p.mp, p.maxMp), 0, p.maxMp); p.ap = clamp(num(p.ap, 3), 0, 10); });
   return s;
 }
 
@@ -71,7 +71,7 @@ const LOCAL_KEYS = ['fontScale', 'light', 'sound', 'vibrate', 'fullscreen'];
 const SHARED_KEYS = ['playerCount', 'lowHp', 'enemyNumbers', 'skipDown', 'attrNames'];
 
 function save() {
-  if (NET.role === 'player') {
+  if (NET.role === 'player' && LOCAL) {
     // Spieler: eigene Anzeige-Einstellungen lokal merken, Charakter an den Spielleiter schicken
     LOCAL_KEYS.forEach(k => { LOCAL.settings[k] = S.settings[k]; });
     localStorage.setItem(KEY, JSON.stringify(LOCAL));
@@ -141,6 +141,7 @@ function bar(c, tappable = true) {
 
 // Manabalken – funktioniert wie der Lebensbalken, aber blau mit Tropfen
 function manaBar(c, tappable = true) {
+  if (!(c.maxMp > 0)) return ''; // kein Mana eingestellt → kein Balken
   const pct = c.maxMp > 0 ? clamp(c.mp / c.maxMp * 100, 0, 100) : 0;
   return `<div class="bar mana ${tappable ? 'tap' : ''} ${c.mp <= 0 ? 'empty' : ''}" data-k="mp" role="meter" aria-label="Mana" aria-valuemin="0" aria-valuemax="${c.maxMp}" aria-valuenow="${c.mp}"
       ${tappable ? 'title="Links tippen: −1 Mana · Rechts tippen: +1 Mana"' : ''}>
@@ -198,6 +199,23 @@ const pxSpark = () => pixels([
   '...C...',
   '...C...'
 ], { C: '#5fb4ff', W: '#ffffff' }, 'pxheart pxspark');
+
+// Leere, gesprungene Manaflasche mit Rauchwölkchen – Mana ist alle
+const pxFlask = () => pixels([
+  '..S....S.',
+  '.S..S.S..',
+  '...S.....',
+  '...KKK...',
+  '...KGK...',
+  '..KGGGK..',
+  '.KG...GK.',
+  'KG..W..GK',
+  'KG...W.GK',
+  'KG.....GK',
+  'KGBBBBBGK',
+  '.KGGGGGK.',
+  '..KKKKK..'
+], { K: '#1a1420', G: '#9aa6c0', W: '#e8eef8', B: '#2a4a8a', S: '#8a8a94' }, 'pxheart pxflask');
 
 // Grüner Stern für Aktionspunkte (0–10)
 const STAR = [
@@ -429,7 +447,7 @@ function hpDialog(c) {
 }
 
 const ACT_SOUND = {
-  hpedit: 'open', host: 'open', join: 'open', rejoin: 'open', leave: 'close', unhost: 'end',
+  hpedit: 'open', host: 'join', joinscreen: 'open', back: 'close', rehost: 'open', join: 'open', rejoin: 'open', leave: 'close', unhost: 'end',
   next: 'next', prev: 'prev', roll: 'roll', addEnemy: 'add', delEnemy: 'del', deltpl: 'del',
   end: 'end', heal: 'rest', install: 'open', reset: 'del'
 };
@@ -510,7 +528,7 @@ function floatHeart(x, y, heal, full = false) {
 }
 
 /* ---------- Zahlenfelder: links −1, rechts +1, Mitte = tippen ---------- */
-const isNumInput = el => el && el.tagName === 'INPUT' && el.type === 'number';
+const isNumInput = el => el && el.tagName === 'INPUT' && el.type === 'number' && !el.disabled && !el.readOnly;
 
 function zoneOf(input, x) {
   const r = input.getBoundingClientRect();
@@ -579,6 +597,15 @@ function floatMana(x, y, gain, full) {
   el.addEventListener('animationend', () => el.remove());
 }
 
+function floatFlask(x, y) {
+  const el = document.createElement('div');
+  el.className = 'floatheart floatskull floatflask';
+  el.innerHTML = pxFlask();
+  el.style.cssText = `left:${x}px;top:${y}px;--s:1.5;--r:${(Math.random() * 16 - 8).toFixed(0)}deg;--dx:0px`;
+  document.body.appendChild(el);
+  el.addEventListener('animationend', () => el.remove());
+}
+
 function tapMana(barEl, host, c, x, y, gain) {
   const before = c.mp;
   c.mp = clamp(c.mp + (gain ? 1 : -1), 0, c.maxMp);
@@ -588,7 +615,7 @@ function tapMana(barEl, host, c, x, y, gain) {
   floatMana(x, y, gain, nowFull);
   manaPop(gain, c.maxMp > 0 ? c.mp / c.maxMp : 0);
   if (nowFull) setTimeout(() => sfx('mfull'), 80);
-  if (!gain && before > 0 && c.mp <= 0) setTimeout(() => sfx('mempty'), 80);
+  if (!gain && before > 0 && c.mp <= 0) { floatFlask(x, y); setTimeout(() => sfx('mempty'), 80); }
   buzz(8);
 }
 
@@ -688,18 +715,19 @@ function heroTile(p, mine = false) {
 
 function heroSheet(p, mine = false) {
   const names = S.settings.attrNames;
+  const L = NET.role === 'player' ? ' disabled' : ''; // nur der Meister legt Werte fest
   return `<div class="card hero sheet" data-id="${p.id}">
     <div class="head"><h3>Charakterbogen</h3>${mine ? '' : '<button class="icon" data-act="sheet" aria-label="Bogen schließen">✕</button>'}</div>
     <div class="grid2">
-      ${fld('Name', 'name', p.name, 'text')}${fld('Klasse / Volk', 'cls', p.cls, 'text')}
-      ${fld('Stufe', 'level', p.level, 'number', 'min="1"')}${fld('Rüstung (0–10)', 'ac', p.ac, 'number', 'min="0" max="10"')}
-      ${fld('LP aktuell', 'hp', p.hp, 'number', `min="0" max="${p.maxHp}"`)}${fld('LP maximal', 'maxHp', p.maxHp, 'number', 'min="1"')}
-      ${fld('Mana aktuell', 'mp', p.mp, 'number', `min="0" max="${p.maxMp}"`)}${fld('Mana maximal', 'maxMp', p.maxMp, 'number', 'min="1"')}
-      ${fld('Aktionspunkte (0–10)', 'ap', p.ap, 'number', 'min="0" max="10"')}${fld('Temporäre LP', 'temp', p.temp, 'number', 'min="0"')}
-      ${fld('Initiative-Bonus', 'initBonus', p.initBonus)}
+      ${fld('Name', 'name', p.name, 'text', L)}${fld('Klasse / Volk', 'cls', p.cls, 'text', L)}
+      ${fld('Stufe', 'level', p.level, 'number', 'min="1"' + L)}${fld('Rüstung (0–10)', 'ac', p.ac, 'number', 'min="0" max="10"' + L)}
+      ${fld('LP aktuell', 'hp', p.hp, 'number', `min="0" max="${p.maxHp}"`)}${fld('LP maximal', 'maxHp', p.maxHp, 'number', 'min="1"' + L)}
+      ${fld('Mana aktuell', 'mp', p.mp, 'number', `min="0" max="${p.maxMp}"`)}${fld('Mana maximal', 'maxMp', p.maxMp, 'number', 'min="0"' + L)}
+      ${fld('Aktionspunkte (0–10)', 'ap', p.ap, 'number', 'min="0" max="10"' + L)}${fld('Temporäre LP', 'temp', p.temp, 'number', 'min="0"' + L)}
+      ${fld('Initiative-Bonus', 'initBonus', p.initBonus, 'number', L)}
     </div>
     <div class="attrs">${names.map((a, i) => `<label class="attr"><span>${esc(a)}</span>
-      <input type="number" inputmode="numeric" data-f="attr" data-i="${i}" value="${p.attrs[i] ?? 10}" aria-label="${esc(a)}">
+      <input type="number" inputmode="numeric" data-f="attr" data-i="${i}" value="${p.attrs[i] ?? 10}"${L} aria-label="${esc(a)}">
       <em>${mod(p.attrs[i] ?? 10)}</em></label>`).join('')}</div>
     <label>Notizen, Ausrüstung, Zauber …<textarea data-f="notes" rows="6">${esc(p.notes)}</textarea></label>
   </div>`;
@@ -768,6 +796,10 @@ function render() {
     if (host) sel = `[data-id="${host.dataset.id}"] [data-f="${a.dataset.f}"]` + (a.dataset.i ? `[data-i="${a.dataset.i}"]` : '');
   }
   applySettings();
+  // Kein Spiel? → Startbildschirm. Spieler ohne Charakter? → Warteraum.
+  const gate = !NET.role ? viewStart : NET.role === 'player' && !NET.myId ? viewWait : null;
+  document.body.classList.toggle('start', !!gate);
+  if (gate) { $('#main').innerHTML = gate(); return; }
   const player = NET.role === 'player', master = NET.role === 'host';
   if (player && S.tab === 'helden') S.tab = 'held'; // Spieler sehen die Gruppe nicht …
   if (player && S.tab === 'kampf' && !S.fight) S.tab = 'held'; // … und den Kampf nur, solange er läuft
@@ -788,7 +820,10 @@ function render() {
 
 /* ---------- Aktionen ---------- */
 const actions = {
-  host() { hostGame(); return 'keep'; },
+  host() { S.tab = 'held'; hostGame(); return 'keep'; },
+  joinscreen() { startScreen = 'join'; NET.status = ''; },
+  back() { startScreen = null; NET.status = ''; },
+  rehost() { hostGame(NET.code); return 'keep'; },
   join() {
     const name = $('#jName').value.trim();
     localStorage.setItem('dannschn-name', name);
@@ -796,8 +831,8 @@ const actions = {
     return 'keep';
   },
   rejoin() { joinGame(NET.code, NET.name); return 'keep'; },
-  leave() { if (!confirm('Spiel verlassen?')) return 'keep'; netStop(); S.tab = 'held'; },
-  unhost() { if (!confirm('Hosting beenden? Alle Spieler werden getrennt.')) return 'keep'; netStop(); },
+  leave() { if (NET.myId && !confirm('Spiel verlassen?')) return 'keep'; netStop(); startScreen = null; S.tab = 'held'; },
+  unhost() { if (!confirm('Hosting beenden? Alle Spieler werden getrennt.')) return 'keep'; netStop(); startScreen = null; },
   assign(_, b) { const p = NET.conns[+b.dataset.p]; if (p) assignHero(p, b.dataset.hero); },
   sheet(c) {
     selSheet = selSheet === c.id ? null : c.id;
@@ -923,7 +958,7 @@ function setField(t) {
   if (f === 'temp') c.temp = Math.max(0, c.temp);
   if (f === 'ac') c.ac = clamp(c.ac, 0, 10);
   if (f === 'ap') c.ap = clamp(c.ap, 0, 10);
-  if (f === 'maxMp') { c.maxMp = Math.max(1, c.maxMp); c.mp = Math.min(c.mp, c.maxMp); }
+  if (f === 'maxMp') { c.maxMp = Math.max(0, c.maxMp); c.mp = Math.min(c.mp, c.maxMp); }
   if (f === 'mp') c.mp = clamp(c.mp, 0, c.maxMp);
   if (f === 'name' && !c.name.trim()) c.name = 'Ohne Namen';
   return f;
@@ -1022,10 +1057,13 @@ function netStop(keepRemembered) {
 
 /* ---- Spielleiter ---- */
 async function hostGame(code, attempt = 0) {
-  try { await loadPeer(); } catch (e) { return netStatus(e.message); }
+  NET.role = 'host';
+  NET.code = code || NET.code || newCode();
+  try { await loadPeer(); } catch (e) { rememberNet(); return netStatus('Offline – Spieler können erst beitreten, wenn du Internet hast.'); }
+  const keep = NET.code;
   netStop(true);
   NET.role = 'host';
-  NET.code = code || newCode();
+  NET.code = code || keep;
   netStatus('Verbinde …');
   const peer = new window.Peer(PEER_PREFIX + NET.code.toLowerCase());
   NET.peer = peer;
@@ -1072,7 +1110,7 @@ function sanitizeHero(h) {
   h.hp = clamp(num(h.hp, 0), 0, h.maxHp);
   h.temp = Math.max(0, num(h.temp, 0));
   h.ac = clamp(num(h.ac, 5), 0, 10);
-  h.maxMp = Math.max(1, num(h.maxMp, 10));
+  h.maxMp = Math.max(0, num(h.maxMp, 10));
   h.mp = clamp(num(h.mp, 0), 0, h.maxMp);
   h.ap = clamp(num(h.ap, 3), 0, 10);
   h.initBonus = num(h.initBonus, 0);
@@ -1099,7 +1137,12 @@ function hostReceive(p, msg) {
   } else if (msg.t === 'hero' && p.heroId && msg.hero && typeof msg.hero === 'object') {
     const h = S.players.find(x => x.id === p.heroId);
     if (!h) return;
-    HERO_FIELDS.forEach(k => { if (k in msg.hero) h[k] = msg.hero[k]; });
+    // Spieler dürfen nur ihre Lebenspunkte, ihr Mana und ihre Notizen ändern – alles andere vergibt der Meister
+    const m = msg.hero;
+    if ('hp' in m) h.hp = m.hp;
+    if ('mp' in m) h.mp = m.mp;
+    if ('notes' in m) h.notes = m.notes;
+    if ('temp' in m) h.temp = Math.min(h.temp, num(m.temp, h.temp)); // nur verbrauchen, nie dazuerfinden
     sanitizeHero(h);
     save();
     softRender();
@@ -1211,7 +1254,7 @@ function playerReceive(msg) {
   if (d.settings) SHARED_KEYS.forEach(k => { if (k in d.settings) S.settings[k] = d.settings[k]; });
   const before = NET.myId;
   NET.myId = msg.heroId || null;
-  if (NET.myId && NET.myId !== before) { NET.status = ''; sfx('rest'); buzz(80); }
+  if (NET.myId && NET.myId !== before) { NET.status = ''; if (!S.fight) S.tab = 'held'; window.scrollTo(0, 0); sfx('rest'); buzz(80); }
   if (!NET.myId) NET.status = 'Verbunden – warte, bis dir der Spielleiter einen Charakter gibt …';
   softRender();
 }
@@ -1239,20 +1282,60 @@ function viewHeld() {
     </div>`;
     return me ? heroTile(me, true) + heroSheet(me, true) + box : box;
   }
-  return `
-  <div class="card">
-    <h3>Spielleiter</h3>
-    <p class="hint left">Du hostest das Spiel. Bis zu 4 Spieler treten mit deinem Code bei, und du gibst jedem einen Charakter.</p>
-    <button data-act="host" class="primary wide">Spiel hosten</button>
-  </div>
-  <div class="card">
-    <h3>Spieler</h3>
-    <label>Dein Name<input id="jName" value="${esc(localStorage.getItem('dannschn-name') || '')}" autocomplete="off" maxlength="24" placeholder="z. B. Anna"></label>
-    <label>Code vom Spielleiter<input id="jCode" class="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"></label>
-    <button data-act="join" class="primary wide">Beitreten</button>
-  </div>
-  ${NET.status ? `<p class="hint">${esc(NET.status)}</p>` : ''}
-  ${installCard()}`;
+  return viewStart();
+}
+
+/* ---- Startbildschirm: Hosten oder Beitreten ---- */
+let startScreen = null; // null = Auswahl, 'join' = Code eingeben
+const HOURGLASS = pixels([
+  'KKKKKKKKK',
+  '.KSSSSSK.',
+  '.KS...SK.',
+  '..KS.SK..',
+  '...KSK...',
+  '...KSK...',
+  '..K.S.K..',
+  '.K..S..K.',
+  '.K.SSS.K.',
+  'KKKKKKKKK'
+], { K: '#a8916a', S: '#e8b93c' }, 'hourglass');
+
+function viewStart() {
+  const logo = `<div class="logo"><img src="icon-192.png" alt="" class="logoicon"><h1>Dannschn</h1><p>von Lennard Bosset</p></div>`;
+  const status = NET.status ? `<p class="hint">${esc(NET.status)}</p>` : '';
+  if (startScreen === 'join') {
+    return `<div class="startscreen">${logo}
+      <div class="card startcard">
+        <label>Code vom Meister<input id="jCode" class="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"></label>
+        <label>Dein Name<input id="jName" value="${esc(localStorage.getItem('dannschn-name') || '')}" autocomplete="off" maxlength="24" placeholder="z. B. Anna"></label>
+        <button data-act="join" class="primary wide startbtn">Beitreten</button>
+        <button data-act="back" class="wide">Zurück</button>
+      </div>${status}</div>`;
+  }
+  return `<div class="startscreen">${logo}
+    <div class="startbtns">
+      <button data-act="host" class="primary startbtn">${NAV_ICONS.crown}Hosten</button>
+      <button data-act="joinscreen" class="startbtn">${NAV_ICONS.helmet}Beitreten</button>
+    </div>
+    ${status}
+    ${installCard()}
+  </div>`;
+}
+
+/* ---- Warteraum: Spieler wartet auf seinen Charakter ---- */
+function viewWait() {
+  return `<div class="startscreen">
+    <div class="logo"><h1>Dannschn</h1></div>
+    <div class="card net startcard">
+      <p class="hint">Spiel</p>
+      <div class="bigcode">${esc(NET.code)}</div>
+      ${HOURGLASS}
+      <p class="waittxt">Warte auf den Meister …</p>
+      <p class="hint">${NET.conn ? 'Er gibt dir gleich deinen Charakter mit allen Werten.' : esc(NET.status || 'Verbinde …')}</p>
+      ${!NET.conn ? '<button data-act="rejoin" class="wide">Neu verbinden</button>' : ''}
+      <button data-act="leave" class="danger wide">Verlassen</button>
+    </div>
+  </div>`;
 }
 
 function viewLobby() {
@@ -1261,6 +1344,7 @@ function viewLobby() {
     <p class="hint">Code für deine Spieler</p>
     <div class="bigcode">${esc(NET.code)}</div>
     <p class="hint">${esc(NET.status)}</p>
+    ${!NET.peer || NET.peer.destroyed ? '<button data-act="rehost" class="wide">Neu verbinden</button>' : ''}
   </div>
   <h2>Spieler ${NET.conns.length}/4</h2>
   ${NET.conns.length ? NET.conns.map((p, i) => `<div class="card">
@@ -1305,6 +1389,8 @@ window.addEventListener('popstate', () => {
   backArmed = false;
   const modal = document.querySelector('.modal');
   if (modal) { modal.remove(); sfx('close'); render(); }
+  else if (!NET.role && startScreen) { startScreen = null; sfx('close'); render(); }
+  else if (!NET.role || (NET.role === 'player' && !NET.myId)) sfx('click');
   else if (selSheet && S.tab === 'helden') { selSheet = null; S.sel = null; sfx('close'); save(); render(); }
   else if (S.tab !== 'kampf') { S.tab = 'kampf'; sfx('tab'); save(); render(); window.scrollTo(0, 0); }
   else sfx('click');
@@ -1344,9 +1430,16 @@ document.addEventListener('visibilitychange', () => {
   if (NET.role === 'player' && !(NET.conn && NET.conn.open)) joinGame(NET.code, NET.name);
 });
 window.addEventListener('pagehide', () => save());
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.target.id === 'jCode' || e.target.id === 'jName')) { e.preventDefault(); document.querySelector('[data-act=join]')?.click(); }
+});
 
+try {
+  const saved = JSON.parse(localStorage.getItem(NET_KEY) || 'null');
+  if (saved && saved.code && (saved.role === 'host' || saved.role === 'player')) Object.assign(NET, { role: saved.role, code: saved.code, name: saved.name || '', status: 'Verbinde …' });
+} catch (e) { /* egal */ }
 render();
-try { window.scrollTo(0, JSON.parse(sessionStorage.getItem(SCROLL_KEY) || '{}')[S.tab] || 0); } catch (e) { /* egal */ }
+if (!document.body.classList.contains('start')) try { window.scrollTo(0, JSON.parse(sessionStorage.getItem(SCROLL_KEY) || '{}')[S.tab] || 0); } catch (e) { /* egal */ }
 
 // War vorher ein Mehrspieler-Spiel aktiv? Dann automatisch wieder verbinden.
 try {

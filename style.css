@@ -292,6 +292,8 @@ input.init {
 .floatmana { width: 22px; height: 26px; }
 .floatmana .pxheart { width: 100%; height: 100%; }
 .floatmana.floatplus { width: 30px; height: 30px; }
+.floatflask { width: 27px; height: 39px; }
+.floatflask .pxheart { width: 100%; height: 100%; }
 
 /* Schwebende Pixel-Herzen */
 .floatheart {
@@ -380,3 +382,29 @@ input[type=range]::-moz-range-thumb {
 /* Mein Held: Manabalken etwas größer */
 .tile.mine .bar.mana { height: 44px; }
 .tile.mine .bar.mana span { font-size: 1.3rem; }
+
+/* Startbildschirm & Warteraum */
+body.start header, body.start nav { display: none; }
+body.start main { box-sizing: border-box; min-height: 100vh; min-height: 100dvh; display: flex; padding-bottom: 14px; }
+.startscreen { flex: 1; display: flex; flex-direction: column; gap: 18px; padding: calc(10px + env(safe-area-inset-top)) 8px 0; text-align: center; }
+.startscreen > :first-child { margin-top: auto; }
+.startscreen > :last-child { margin-bottom: auto; }
+.startscreen .install { text-align: left; margin-top: 8px; }
+.logo h1 {
+  margin: 0; font-family: var(--px-title); font-size: 2rem; color: var(--gold); letter-spacing: 2px; text-transform: uppercase;
+  text-shadow: 3px 3px 0 var(--blood), 6px 6px 0 #000;
+}
+.logo p { margin: 12px 0 0; color: var(--muted); font-size: 1.25rem; letter-spacing: 1px; }
+.logoicon { width: 96px; height: 96px; image-rendering: pixelated; display: block; margin: 0 auto 18px; filter: drop-shadow(4px 4px 0 #000); animation: bob 2s steps(4) infinite; }
+@keyframes bob { 50% { transform: translateY(-6px); } }
+.startbtns { display: flex; flex-direction: column; gap: 16px; margin: 10px 18px 0; }
+button.startbtn { font-family: var(--px-title); font-size: .9rem; min-height: 70px; letter-spacing: 1px; display: flex; align-items: center; justify-content: center; gap: 14px; }
+button.startbtn .ico { width: 30px; height: 30px; }
+.startcard { text-align: left; }
+.startcard.net { text-align: center; }
+.startcard input.code { font-size: 1.6rem; }
+.hourglass { width: 54px; height: 60px; display: block; margin: 10px auto; animation: flip 2.4s steps(1) infinite; filter: drop-shadow(3px 3px 0 #000); }
+@keyframes flip { 50% { transform: rotate(180deg); } }
+.waittxt { font-family: var(--px-title); font-size: .7rem; color: var(--gold); line-height: 1.6; animation: blink 1.4s steps(1) infinite; }
+input:disabled { opacity: .75; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .logoicon, .hourglass, .waittxt { animation: none; } }
