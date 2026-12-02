@@ -469,3 +469,17 @@ body.start button.startbtn { min-height: clamp(50px, 8.5vh, 70px); }
 /* Zahlenfelder: nur links/rechts drücken, keine Tastatur, kein Cursor */
 input[type=number] { cursor: pointer; caret-color: transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 input[type=number]:disabled { cursor: default; }
+/* Schmale Helden-Kachel (große Schrift / kleines Handy): Name ganze Breite, Schild + Stern darunter */
+.heroes .tile { container-type: inline-size; }
+@container (max-width: 210px) {
+  .tile .head .title { flex: 1 1 100%; }
+  .tile .head .badges { margin-left: 0; }
+}
+/* Startbildschirm nie höher als der Bildschirm */
+body.start main { height: 100svh; min-height: 0; overflow-y: auto; overscroll-behavior: none; }
+@supports not (height: 100svh) { body.start main { height: 100vh; } }
+/* Niedrige Handys: Install-Hinweis auf dem Startbildschirm knapper */
+@media (max-height: 700px) {
+  .startscreen .install .hint:has(+ button) { display: none; } /* Knopf reicht */
+  .startscreen .install { padding: 10px 12px; }
+}

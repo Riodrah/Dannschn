@@ -21,7 +21,7 @@ const newPlayer = i => ({
 
 const defaults = () => ({
   settings: {
-    playerCount: 4, fontScale: 100, lowHp: 25,
+    playerCount: 4, fontScale: 140, lowHp: 25,
     light: false, enemyNumbers: true, skipDown: true, vibrate: true, sound: true, fullscreen: true,
     attrNames: [...DEF_ATTRS]
   },
@@ -40,6 +40,8 @@ const defaults = () => ({
 function normalize(d) {
   const def = defaults();
   const s = { ...def, ...d, settings: { ...def.settings, ...(d.settings || {}) } };
+  // Einmalig: alte Standard-Schrift (100 %) auf die neue Standardgröße 140 % heben
+  if (!s.settings.font140) { if (num(s.settings.fontScale, 100) === 100) s.settings.fontScale = 140; s.settings.font140 = true; }
   s.players = (Array.isArray(d.players) ? d.players : []).slice(0, 4).map((p, i) => ({ ...newPlayer(i), ...p }));
   while (s.players.length < 4) s.players.push(newPlayer(s.players.length));
   s.enemies = Array.isArray(d.enemies) ? d.enemies : [];
