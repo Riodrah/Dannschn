@@ -145,7 +145,7 @@ input.stepped { animation: stepflash .18s steps(2); }
 .netrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
 .netrow b { color: var(--gold); font-weight: normal; }
 .pname { font-weight: normal; font-size: 1.3rem; color: var(--gold); }
-.assign { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 4px; }
+.assign { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0 4px; }
 .assign button { font-size: 1rem; min-height: 44px; flex-direction: column; gap: 0; }
 .assign button.taken { opacity: .6; }
 .assign small { color: var(--muted); font-size: .85rem; text-transform: none; }
@@ -202,9 +202,9 @@ label > input, label > textarea { margin-top: 4px; }
 .gap { gap: 8px; margin-bottom: 14px; }
 .gap > button { flex: 1; }
 .wrap { flex-wrap: wrap; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 10px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px; }
 .empty, .hint { color: var(--muted); text-align: center; font-size: 1.05rem; }
 
 /* Kampf-Leiste */
@@ -312,7 +312,7 @@ input.init {
 }
 
 /* Helden als 2×2-Block */
-.heroes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.heroes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
 .tile { margin: 0; padding: 12px 10px 10px 16px !important; display: flex; flex-direction: column; }
 .tile .head { gap: 6px; }
 .tile .title b { font-size: 1.25rem; }
@@ -327,7 +327,7 @@ input.init {
 
 /* Charakterbogen */
 .sheet .head h3 { flex: 1; margin: 0; }
-.attrs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+.attrs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
 .attr {
   margin: 0; background: var(--card2); padding: 8px 6px; text-align: center;
   box-shadow: inset 0 0 0 2px #000, inset 0 0 0 3px var(--bronze);
@@ -373,7 +373,7 @@ input[type=range]::-moz-range-thumb {
 .toggle input:checked::after { content: "x"; display: grid; place-items: center; height: 100%; color: #2a1a05; font-size: 1.3rem; line-height: 1; }
 
 @media (max-width: 380px) {
-  .grid4 { grid-template-columns: 1fr 1fr; }
+  .grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .bar.bad .fill, .card.current .title b::before { animation: none; }
@@ -414,3 +414,37 @@ input:disabled, textarea:disabled { opacity: .75; cursor: default; }
 .initphase { text-align: center; }
 .initphase .row { justify-content: center; margin: 8px 0 0; }
 .initphase .row button { flex: 1; }
+
+/* ---------- Passt sich jeder Bildschirmgröße an ---------- */
+body { max-width: 100%; overflow-x: hidden; } /* wird an den Bildschirm weitergereicht – kein Seitwärts-Scrollen */
+@supports (overflow: clip) { body { overflow-x: clip; } }
+img, svg, input, select, textarea, button { max-width: 100%; }
+input, select, textarea { min-width: 0; box-sizing: border-box; }
+.card, .tile, .title, label { min-width: 0; }
+.title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Schild und Stern wachsen/schrumpfen mit der Bildschirmbreite */
+.shield { width: clamp(26px, 9vw, 36px); height: clamp(29px, 10vw, 40px); }
+.star { width: clamp(27px, 9.5vw, 38px); height: clamp(29px, 10vw, 40px); }
+.tile .head { flex-wrap: wrap; row-gap: 4px; }
+.tile .title { flex: 1 1 70px; }
+.tile .badges { margin-left: auto; }
+.bigcode { font-size: clamp(1.3rem, 9vw, 2rem); letter-spacing: clamp(3px, 2vw, 8px); }
+.logo h1 { font-size: clamp(1.3rem, 8.5vw, 2rem); }
+button.startbtn { font-size: clamp(.7rem, 3.8vw, .9rem); }
+button.fightbtn { font-size: clamp(.6rem, 3.4vw, .75rem); }
+.logoicon { width: clamp(64px, 24vw, 96px); height: clamp(64px, 24vw, 96px); }
+/* Sehr schmale Handys: etwas engere Abstände */
+@media (max-width: 360px) {
+  main { padding-left: 8px; padding-right: 8px; }
+  .heroes { gap: 8px; }
+  .tile { padding: 10px 8px 8px 12px !important; }
+  .tile .title b { font-size: 1.1rem; }
+  .grid2 { gap: 0 8px; }
+  .attrs { gap: 6px; }
+}
+/* Niedrige Bildschirme (Querformat): Startbildschirm kompakter */
+@media (max-height: 560px) {
+  .logoicon { display: none; }
+  .startscreen { gap: 10px; }
+  button.startbtn { min-height: 52px; }
+}
