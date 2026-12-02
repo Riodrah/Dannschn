@@ -17,7 +17,8 @@ Eine Handy-App (Web-App / PWA) aus reinem HTML, CSS und JavaScript für Pen-&-Pa
 - **Mehrspieler**: Der Spielleiter tippt unter „Mein Held“ auf *Spiel hosten* und bekommt einen 4-stelligen Code.
   Bis zu 4 Spieler treten mit Name + Code bei, der Spielleiter weist jedem einen Charakter zu.
   Spieler sehen unter „Mein Held“ nur ihren eigenen Charakter und den Kampf zum Anschauen.
-  Die Geräte verbinden sich direkt (Peer-to-Peer über [PeerJS](https://peerjs.com)); dafür braucht es Internet,
+  Die Geräte finden sich über mehrere öffentliche Relais gleichzeitig und verbinden sich dann direkt
+  (Peer-to-Peer über [Trystero](https://github.com/dmotz/trystero)); dafür braucht es Internet,
   und die App des Spielleiters muss während des Spiels offen bleiben.
 
 ## Aufs Handy bringen

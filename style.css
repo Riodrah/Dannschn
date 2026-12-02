@@ -448,3 +448,21 @@ button.fightbtn { font-size: clamp(.6rem, 3.4vw, .75rem); }
   .startscreen { gap: 10px; }
   button.startbtn { min-height: 52px; }
 }
+
+/* ---------- Wie eine echte App: nichts wackelt, nichts verrutscht ---------- */
+html, body { overscroll-behavior: none; }            /* kein Gummiband-Ziehen am Rand */
+body {
+  touch-action: pan-y;                                 /* nur hoch/runter scrollen, kein Zoomen/Seitwärts */
+  -webkit-user-select: none; user-select: none;        /* Texte lassen sich nicht markieren/verschieben */
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+input, textarea { -webkit-user-select: text; user-select: text; }
+img, svg { -webkit-user-drag: none; user-drag: none; pointer-events: none; }
+button img, button svg { pointer-events: none; }
+/* Start- und Warteraum: genau eine Bildschirmhöhe, kein Platz für die (versteckte) Leiste unten */
+body.start { padding-bottom: 0; }
+body.start main { min-height: 100vh; min-height: 100svh; padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+body.start .startscreen { padding-top: 0; gap: clamp(8px, 2.2vh, 18px); }
+body.start .logoicon { width: clamp(56px, 12vh, 96px); height: clamp(56px, 12vh, 96px); margin-bottom: clamp(8px, 2vh, 18px); }
+body.start button.startbtn { min-height: clamp(50px, 8.5vh, 70px); }

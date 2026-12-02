@@ -65,7 +65,7 @@ function load() {
 let S = load();
 
 /* Mehrspieler-Zustand (Details weiter unten im Abschnitt „Mehrspieler“) */
-const NET = { role: null, peer: null, conns: [], conn: null, code: '', name: '', myId: null, status: '', lastEdit: 0 };
+const NET = { role: null, room: null, conns: [], conn: null, code: '', name: '', myId: null, status: '', lastEdit: 0, seen: 0, since: 0 };
 let LOCAL = null; // eigene Daten des Spielers, solange er bei einem Spielleiter mitspielt
 const LOCAL_KEYS = ['fontScale', 'light', 'sound', 'vibrate', 'fullscreen'];
 const SHARED_KEYS = ['playerCount', 'lowHp', 'enemyNumbers', 'skipDown', 'attrNames'];
@@ -829,14 +829,14 @@ const actions = {
   host() { S.tab = 'held'; hostGame(); return 'keep'; },
   joinscreen() { startScreen = 'join'; NET.status = ''; },
   back() { startScreen = null; NET.status = ''; },
-  rehost() { hostGame(NET.code); return 'keep'; },
+  rehost() { hostGame(NET.code, true); return 'keep'; },
   join() {
     const name = $('#jName').value.trim();
     localStorage.setItem('dannschn-name', name);
     joinGame($('#jCode').value, name);
     return 'keep';
   },
-  rejoin() { joinGame(NET.code, NET.name); return 'keep'; },
+  rejoin() { joinRetries = 0; joinGame(NET.code, NET.name); return 'keep'; },
   leave() { if (NET.myId && !confirm('Spiel verlassen?')) return 'keep'; netStop(); startScreen = null; S.tab = 'held'; },
   unhost() { if (!confirm('Hosting beenden? Alle Spieler werden getrennt.')) return 'keep'; netStop(); startScreen = null; },
   assign(_, b) { const p = NET.conns[+b.dataset.p]; if (p) assignHero(p, b.dataset.hero); },
@@ -1053,25 +1053,34 @@ function importFile(file) {
    Der Spielleiter ist die „Wahrheit“: er schickt den Spielstand an alle,
    Spieler schicken nur Änderungen an ihrem eigenen Charakter zurück.
    ===================================================================== */
-const PEER_PREFIX = 'dannschn-rpg-';
+// Verbindungsaufbau über mehrere öffentliche Nostr-Relais gleichzeitig (Trystero).
+// Fällt eines aus, laufen die anderen weiter – kein einzelner Server, der überlastet sein kann.
+// Danach sind die Handys direkt verbunden (WebRTC); TURN hilft bei schwierigen Mobilfunknetzen.
+const NET_LIB = 'https://cdn.jsdelivr.net/npm/trystero@0.22.0/src/nostr.js/+esm';
+const APP_ID = 'dannschn-rpg-riodrah';
+const TURN = [{ urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }];
 const NET_KEY = 'dannschn-net';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const HERO_FIELDS = ['name', 'cls', 'level', 'hp', 'maxHp', 'temp', 'mp', 'maxMp', 'ap', 'ac', 'initBonus', 'attrs', 'notes'];
 const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
-let peerLib = null, joinRetries = 0;
+let netLib = null, joinRetries = 0, retryTimer = null, beatTimer = null;
+const DEVICE = localStorage.getItem('dannschn-dev') || (() => { const d = uid() + uid(); localStorage.setItem('dannschn-dev', d); return d; })();
+const PING_MS = 4000, DEAD_MS = 15000, SEARCH_MS = 20000;
 
-function loadPeer() {
-  if (window.Peer) return Promise.resolve();
-  if (!peerLib) {
-    peerLib = new Promise((res, rej) => {
-      const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
-      s.onload = res;
-      s.onerror = () => { peerLib = null; rej(new Error('Mehrspieler braucht Internet – bitte Verbindung prüfen.')); };
-      document.head.appendChild(s);
-    });
-  }
-  return peerLib;
+function loadNet() {
+  if (!netLib) netLib = import(NET_LIB).catch(() => { netLib = null; throw new Error('Mehrspieler braucht Internet – bitte Verbindung prüfen.'); });
+  return netLib;
+}
+
+// Ein Spieltisch = ein Raum mit dem Code als Namen
+function openRoom(lib, code) {
+  const room = lib.joinRoom({ appId: APP_ID, turnConfig: TURN }, 'tisch-' + code.toLowerCase());
+  const [send, get] = room.makeAction('m');
+  return { room, send, get };
+}
+// Kleine „Leitung“ zu genau einem Gegenüber
+function link(r, pid) {
+  return { pid, open: true, send(d) { if (this.open && NET.room === r) r.send(d, pid).catch(() => {}); }, close() { this.open = false; } };
 }
 
 function netStatus(msg) { NET.status = msg; softRender(); }
@@ -1079,48 +1088,72 @@ function rememberNet() {
   if (NET.role) localStorage.setItem(NET_KEY, JSON.stringify({ role: NET.role, code: NET.code, name: NET.name }));
   else localStorage.removeItem(NET_KEY);
 }
+function retryLater(fn, ms) { clearTimeout(retryTimer); retryTimer = setTimeout(fn, ms); }
 
 function netStop(keepRemembered) {
-  try { NET.peer && NET.peer.destroy(); } catch (e) { /* egal */ }
+  clearTimeout(retryTimer);
+  clearInterval(beatTimer);
+  try { NET.room && NET.room.room.leave(); } catch (e) { /* egal */ }
   if (NET.role === 'player' && LOCAL) { S = LOCAL; LOCAL = null; selSheet = S.sel || null; }
-  Object.assign(NET, { role: null, peer: null, conns: [], conn: null, myId: null, status: '' });
+  Object.assign(NET, { role: null, room: null, conns: [], conn: null, myId: null, status: '' });
   if (!keepRemembered) localStorage.removeItem(NET_KEY);
 }
 
+// Herzschlag: Meister pingt alle 4 s. Wer 15 s nichts hört, gilt als getrennt.
+function startBeat() {
+  clearInterval(beatTimer);
+  beatTimer = setInterval(() => {
+    const now = Date.now();
+    if (NET.role === 'host') {
+      NET.conns.slice().forEach(p => { if (now - p.seen > DEAD_MS) dropConn(p); else p.conn.send({ t: 'ping' }); });
+    } else if (NET.role === 'player') {
+      if (NET.conn && now - NET.seen > DEAD_MS) playerLost('Keine Antwort vom Meister – verbinde neu …');
+      else if (!NET.conn && now - NET.since > SEARCH_MS) playerLost(`Spiel ${NET.code} nicht gefunden – ist der Meister online? Suche weiter …`);
+    }
+  }, PING_MS);
+}
+function dropConn(p) {
+  if (!NET.conns.includes(p)) return;
+  NET.conns = NET.conns.filter(x => x !== p);
+  p.conn.close();
+  sfx('close');
+  softRender();
+}
+
 /* ---- Spielleiter ---- */
-async function hostGame(code, attempt = 0) {
+async function hostGame(code, quiet = false) {
   NET.role = 'host';
   NET.code = code || NET.code || newCode();
-  try { await loadPeer(); } catch (e) { rememberNet(); return netStatus('Offline – Spieler können erst beitreten, wenn du Internet hast.'); }
+  let lib;
+  try { lib = await loadNet(); } catch (e) {
+    rememberNet();
+    netStatus('Offline – Spieler können erst beitreten, wenn du Internet hast.');
+    return retryLater(() => NET.role === 'host' && hostGame(NET.code, true), 8000);
+  }
   const keep = NET.code;
   netStop(true);
   NET.role = 'host';
-  NET.code = code || keep;
-  netStatus('Verbinde …');
-  const peer = new window.Peer(PEER_PREFIX + NET.code.toLowerCase());
-  NET.peer = peer;
-  peer.on('open', () => { if (NET.peer !== peer) return; rememberNet(); netStatus('Bereit – Spieler können jetzt beitreten.'); sfx('join'); });
-  peer.on('disconnected', () => { if (NET.peer === peer && !peer.destroyed) peer.reconnect(); });
-  peer.on('error', err => {
-    if (NET.peer !== peer) return;
-    if (err.type === 'unavailable-id') {
-      if (!code) return hostGame();                         // Code zufällig belegt → neuer Code
-      if (attempt < 6) { netStatus('Code wird noch freigegeben …'); return setTimeout(() => NET.role === 'host' && hostGame(code, attempt + 1), 3000); }
-      return netStatus('Der Code ist belegt. Bitte Hosting beenden und neu hosten.');
+  NET.code = keep;
+  const r = openRoom(lib, NET.code);
+  NET.room = r;
+  rememberNet();
+  NET.status = 'Bereit – Spieler können jetzt beitreten.';
+  if (!quiet) sfx('join');
+  // Jedem, der den Raum betritt, sagen: „Ich bin der Meister“
+  r.room.onPeerJoin(pid => { if (NET.room === r) r.send({ t: 'host' }, pid).catch(() => {}); });
+  r.room.onPeerLeave(pid => { const p = NET.conns.find(x => x.pid === pid); if (p) dropConn(p); });
+  r.get((msg, pid) => {
+    if (NET.room !== r || !msg || typeof msg !== 'object') return;
+    let p = NET.conns.find(x => x.pid === pid);
+    if (!p) {
+      // Unbekannt (z. B. nach Neustart des Meisters)? Erst „hallo“ abwarten
+      if (msg.t !== 'hello') { r.send({ t: 'host' }, pid).catch(() => {}); return; }
+      p = { conn: link(r, pid), pid, name: 'Spieler', dev: '', heroId: null, joined: false, seen: Date.now() };
     }
-    netStatus('Fehler: ' + (err.message || err.type));
+    p.seen = Date.now();
+    hostReceive(p, msg);
   });
-  peer.on('connection', conn => {
-    const p = { conn, name: 'Spieler', heroId: null, joined: false };
-    conn.on('data', msg => hostReceive(p, msg));
-    conn.on('close', () => {
-      if (!p.joined) return;
-      NET.conns = NET.conns.filter(x => x !== p);
-      sfx('close');
-      softRender();
-    });
-    conn.on('error', () => {});
-  });
+  startBeat();
   render();
 }
 
@@ -1153,19 +1186,22 @@ function sanitizeHero(h) {
 function hostReceive(p, msg) {
   if (!msg || typeof msg !== 'object') return;
   if (msg.t === 'hello' && !p.joined) {
-    if (NET.conns.length >= 4) { try { p.conn.send({ t: 'full' }); } catch (e) {} setTimeout(() => p.conn.close(), 500); return; }
+    if (NET.conns.filter(x => x.dev !== String(msg.dev || '')).length >= 4) { try { p.conn.send({ t: 'full' }); } catch (e) {} setTimeout(() => p.conn.close(), 500); return; }
     p.joined = true;
     p.name = String(msg.name || 'Spieler').slice(0, 24);
-    // Name schon bekannt (z. B. nach Verbindungsabbruch)? Dann gleichen Charakter wieder geben
-    const prev = S.assign[p.name];
-    const old = NET.conns.find(x => x.name === p.name);
+    p.dev = String(msg.dev || '').slice(0, 40) || 'x' + uid();
+    // Dasselbe Gerät kommt wieder (z. B. nach Verbindungsabbruch)? Alte Verbindung weg, gleicher Charakter
+    const old = NET.conns.find(x => x.dev === p.dev);
     if (old) { NET.conns = NET.conns.filter(x => x !== old); try { old.conn.close(); } catch (e) {} }
+    const prev = S.assign[p.dev];
     NET.conns.push(p);
     if (prev && heroes().some(h => h.id === prev) && !NET.conns.some(x => x !== p && x.heroId === prev)) p.heroId = prev;
     sendState(p);
     sfx('join');
     buzz(60);
     if (!p.heroId) assignDialog(p); else softRender();
+  } else if (msg.t === 'pong' || msg.t === 'ping') {
+    if (msg.t === 'ping') try { p.conn.send({ t: 'pong' }); } catch (e) { /* egal */ }
   } else if (msg.t === 'hero' && p.heroId && msg.hero && typeof msg.hero === 'object') {
     const h = S.players.find(x => x.id === p.heroId);
     if (!h) return;
@@ -1184,7 +1220,7 @@ function assignHero(p, heroId) {
   // Hatte schon jemand diesen Charakter? Dann wird er dort gelöst.
   NET.conns.forEach(x => { if (x !== p && heroId && x.heroId === heroId) { x.heroId = null; sendState(x); } });
   p.heroId = heroId || null;
-  if (heroId) S.assign[p.name] = heroId;
+  if (heroId) S.assign[p.dev] = heroId;
   sfx('next');
   save();
   sendState(p);
@@ -1216,49 +1252,70 @@ function assignDialog(p) {
 /* ---- Spieler ---- */
 async function joinGame(code, name) {
   code = String(code || '').trim().toUpperCase();
-  if (!/^[A-Z0-9]{4}$/.test(code)) return netStatus('Bitte den 4-stelligen Code vom Spielleiter eingeben.');
-  try { await loadPeer(); } catch (e) { return netStatus(e.message); }
+  if (!/^[A-Z0-9]{4}$/.test(code)) return netStatus('Bitte den 4-stelligen Code vom Meister eingeben.');
+  let lib;
+  try { lib = await loadNet(); } catch (e) {
+    if (NET.role === 'player') return playerLost(e.message);
+    return netStatus(e.message);
+  }
   netStop(true);
   LOCAL = S;
-  // Leerer Spielstand, bis der Spielleiter seinen schickt; Anzeige-Einstellungen bleiben eigene
+  // Leerer Spielstand, bis der Meister seinen schickt; Anzeige-Einstellungen bleiben eigene
   S = { ...defaults(), players: [], enemies: [], settings: { ...LOCAL.settings }, tab: LOCAL.tab };
   NET.role = 'player';
   NET.code = code;
   NET.name = String(name || '').trim().slice(0, 24) || 'Spieler';
-  netStatus(`Verbinde mit ${code} …`);
-  const peer = new window.Peer();
-  NET.peer = peer;
-  peer.on('open', () => {
-    if (NET.peer !== peer) return;
-    const conn = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true });
-    NET.conn = conn;
-    conn.on('open', () => {
-      joinRetries = 0;
-      conn.send({ t: 'hello', name: NET.name });
-      rememberNet();
-      netStatus('Verbunden – warte, bis dir der Spielleiter einen Charakter gibt …');
-      sfx('join');
-    });
-    conn.on('data', playerReceive);
-    conn.on('close', () => {
-      if (NET.conn !== conn) return;
-      NET.conn = null;
-      netStatus('Verbindung verloren – versuche neu zu verbinden …');
-      if (joinRetries++ === 0) sfx('end');
-      if (joinRetries < 20) setTimeout(() => { if (NET.role === 'player' && !NET.conn) joinGame(NET.code, NET.name); }, 3000);
-    });
+  NET.since = Date.now();
+  rememberNet(); // auch nach Neuladen weiter versuchen
+  NET.status = joinRetries ? `Suche Spiel ${code} … (Versuch ${joinRetries + 1})` : `Suche Spiel ${code} …`;
+  const r = openRoom(lib, code);
+  NET.room = r;
+  const hello = pid => {
+    const fresh = !NET.conn || NET.conn.pid !== pid;
+    NET.conn = link(r, pid);
+    NET.seen = Date.now();
+    NET.conn.send({ t: 'hello', name: NET.name, dev: DEVICE });
+    if (fresh) { joinRetries = 0; netStatus('Verbunden – warte, bis dir der Meister einen Charakter gibt …'); sfx('join'); }
+  };
+  r.get((msg, pid) => {
+    if (NET.room !== r || !msg || typeof msg !== 'object') return;
+    if (msg.t === 'host') return hello(pid);                       // Meister meldet sich
+    if (!NET.conn || NET.conn.pid !== pid) {
+      if (msg.t !== 'state' && msg.t !== 'ping') return;           // nur der Meister schickt so etwas
+      hello(pid);
+    }
+    NET.seen = Date.now();
+    playerReceive(msg);
   });
-  peer.on('disconnected', () => { if (NET.peer === peer && !peer.destroyed) peer.reconnect(); });
-  peer.on('error', err => {
-    if (NET.peer !== peer) return;
-    netStatus(err.type === 'peer-unavailable' ? `Kein Spiel mit dem Code ${code} gefunden. Ist der Spielleiter online?` : 'Fehler: ' + (err.message || err.type));
+  // Meister weg (App zu, neu geladen …)? Im Raum bleiben – er meldet sich von selbst, sobald er zurück ist
+  r.room.onPeerLeave(pid => {
+    if (NET.room !== r || !NET.conn || NET.conn.pid !== pid) return;
+    NET.conn.close();
+    NET.conn = null;
+    NET.since = Date.now();
+    sfx('end');
+    netStatus('Meister kurz weg – warte, bis er wieder da ist …');
   });
+  startBeat();
   render();
+}
+
+// Verbindung weg → Raum neu betreten, mit wachsender Pause, bis der Spieler „Verlassen“ drückt
+function playerLost(msg) {
+  if (NET.role !== 'player') return;
+  if (NET.conn) NET.conn.close();
+  NET.conn = null;
+  NET.since = Date.now();
+  if (joinRetries++ === 0) sfx('end');
+  netStatus(msg);
+  retryLater(() => { if (NET.role === 'player' && !NET.conn) joinGame(NET.code, NET.name); }, Math.min(1500 + joinRetries * 1000, 8000));
 }
 
 function playerReceive(msg) {
   if (!msg || typeof msg !== 'object') return;
-  if (msg.t === 'full') { netStatus('Das Spiel ist schon voll (4 Spieler).'); return; }
+  if (msg.t === 'ping') { try { NET.conn && NET.conn.send({ t: 'pong' }); } catch (e) { /* egal */ } return; }
+  if (msg.t === 'pong') return;
+  if (msg.t === 'full') { clearTimeout(retryTimer); clearInterval(beatTimer); NET.conn = null; try { NET.room.room.leave(); } catch (e) {} NET.room = null; netStatus('Das Spiel ist schon voll (4 Spieler).'); return; }
   if (msg.t !== 'state' || !msg.data) return;
   const d = msg.data;
   const mine = S.players.find(p => p.id === NET.myId);
@@ -1286,7 +1343,7 @@ function playerReceive(msg) {
   const before = NET.myId;
   NET.myId = msg.heroId || null;
   if (NET.myId && NET.myId !== before) { NET.status = ''; if (!S.fight) S.tab = 'held'; window.scrollTo(0, 0); sfx('rest'); buzz(80); }
-  if (!NET.myId) NET.status = 'Verbunden – warte, bis dir der Spielleiter einen Charakter gibt …';
+  NET.status = NET.myId ? '' : 'Verbunden – warte, bis dir der Meister einen Charakter gibt …';
   softRender();
 }
 
@@ -1309,7 +1366,7 @@ function viewHeld() {
       <div class="netrow"><span>Spiel <b>${esc(NET.code)}</b> · ${esc(NET.name)}</span>
         <button data-act="leave" class="danger">Verlassen</button></div>
       ${NET.status ? `<p class="hint">${esc(NET.status)}</p>` : ''}
-      ${!NET.conn ? '<button data-act="rejoin" class="wide">Neu verbinden</button>' : ''}
+      ${!(NET.conn && NET.conn.open) ? '<button data-act="rejoin" class="wide">Neu verbinden</button>' : ''}
     </div>`;
     return me ? heroTile(me, true) + heroSheet(me, true) + box : box;
   }
@@ -1362,8 +1419,8 @@ function viewWait() {
       <div class="bigcode">${esc(NET.code)}</div>
       ${HOURGLASS}
       <p class="waittxt">Warte auf den Meister …</p>
-      <p class="hint">${NET.conn ? 'Er gibt dir gleich deinen Charakter mit allen Werten.' : esc(NET.status || 'Verbinde …')}</p>
-      ${!NET.conn ? '<button data-act="rejoin" class="wide">Neu verbinden</button>' : ''}
+      <p class="hint">${NET.conn && NET.conn.open ? 'Er gibt dir gleich deinen Charakter mit allen Werten.' : esc(NET.status || 'Verbinde …')}</p>
+      ${!(NET.conn && NET.conn.open) ? '<button data-act="rejoin" class="wide">Neu verbinden</button>' : ''}
       <button data-act="leave" class="danger wide">Verlassen</button>
     </div>
   </div>`;
@@ -1378,7 +1435,7 @@ function viewLobby() {
     <p class="hint">Code für deine Spieler</p>
     <div class="bigcode">${esc(NET.code)}</div>
     <p class="hint">${esc(NET.status)}</p>
-    ${!NET.peer || NET.peer.destroyed ? '<button data-act="rehost" class="wide">Neu verbinden</button>' : ''}
+    ${!NET.room ? '<button data-act="rehost" class="wide">Neu verbinden</button>' : ''}
   </div>
   <h2>Spieler ${NET.conns.length}/4</h2>
   ${NET.conns.length ? NET.conns.map((p, i) => `<div class="card">
@@ -1458,12 +1515,12 @@ window.addEventListener('scroll', () => {
 }, { passive: true });
 
 // Geht die App in den Hintergrund: sofort sichern. Kommt sie zurück: Verbindung prüfen.
+let hiddenAt = Date.now();
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { save(); return; }
-  if (NET.role === 'host' && NET.peer && (NET.peer.destroyed || NET.peer.disconnected)) {
-    if (NET.peer.destroyed) hostGame(NET.code); else NET.peer.reconnect();
-  }
-  if (NET.role === 'player' && !(NET.conn && NET.conn.open)) joinGame(NET.code, NET.name);
+  if (document.hidden) { hiddenAt = Date.now(); save(); return; }
+  // Lange im Hintergrund? Dann den Raum frisch betreten – Spieler melden sich automatisch neu an
+  if (NET.role === 'host' && (!NET.room || Date.now() - hiddenAt > DEAD_MS)) hostGame(NET.code, true);
+  if (NET.role === 'player' && (!(NET.conn && NET.conn.open) || Date.now() - NET.seen > DEAD_MS)) { joinRetries = 0; joinGame(NET.code, NET.name); }
 });
 window.addEventListener('pagehide', () => save());
 document.addEventListener('keydown', e => {
