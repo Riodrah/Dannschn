@@ -702,34 +702,37 @@ function viewKampf() {
 
 function heroTile(p, mine = false) {
   const owner = NET.role === 'host' ? NET.conns.find(x => x.heroId === p.id) : null;
-  return `<div class="card hero tile ${mine ? 'mine' : ''} ${p.id === selSheet && !mine ? 'sel' : ''} ${p.hp <= 0 ? 'isdown' : ''}" data-id="${p.id}">
+  const own = NET.role === 'player' && p.id === NET.myId;
+  const edit = NET.role !== 'player' || own; // Spieler ändern nur ihren eigenen Helden
+  return `<div class="card hero tile ${mine ? 'mine' : ''} ${own && !mine ? 'own' : ''} ${p.id === selSheet && !mine ? 'sel' : ''} ${p.hp <= 0 ? 'isdown' : ''}" data-id="${p.id}">
     <div class="head" ${mine ? '' : 'data-act="sheet" role="button" aria-label="Charakterbogen öffnen"'}>
       <div class="title"><b>${esc(p.name)}</b><small>${esc(p.cls || 'Klasse ?')} · St. ${p.level}</small>
         ${owner ? `<small class="owner">◆ ${esc(owner.name)}</small>` : ''}</div>
       <div class="badges">${shield(p.ac)}${star(p.ap)}</div>
     </div>
-    ${bar(p)}
-    ${manaBar(p)}
+    ${bar(p, edit)}
+    ${manaBar(p, edit)}
   </div>`;
 }
 
 function heroSheet(p, mine = false) {
   const names = S.settings.attrNames;
   const L = NET.role === 'player' ? ' disabled' : ''; // nur der Meister legt Werte fest
+  const O = NET.role === 'player' && p.id !== NET.myId ? ' disabled' : ''; // fremde Helden: nur ansehen
   return `<div class="card hero sheet" data-id="${p.id}">
     <div class="head"><h3>Charakterbogen</h3>${mine ? '' : '<button class="icon" data-act="sheet" aria-label="Bogen schließen">✕</button>'}</div>
     <div class="grid2">
       ${fld('Name', 'name', p.name, 'text', L)}${fld('Klasse / Volk', 'cls', p.cls, 'text', L)}
       ${fld('Stufe', 'level', p.level, 'number', 'min="1"' + L)}${fld('Rüstung (0–10)', 'ac', p.ac, 'number', 'min="0" max="10"' + L)}
-      ${fld('LP aktuell', 'hp', p.hp, 'number', `min="0" max="${p.maxHp}"`)}${fld('LP maximal', 'maxHp', p.maxHp, 'number', 'min="1"' + L)}
-      ${fld('Mana aktuell', 'mp', p.mp, 'number', `min="0" max="${p.maxMp}"`)}${fld('Mana maximal', 'maxMp', p.maxMp, 'number', 'min="0"' + L)}
+      ${fld('LP aktuell', 'hp', p.hp, 'number', `min="0" max="${p.maxHp}"` + O)}${fld('LP maximal', 'maxHp', p.maxHp, 'number', 'min="1"' + L)}
+      ${fld('Mana aktuell', 'mp', p.mp, 'number', `min="0" max="${p.maxMp}"` + O)}${fld('Mana maximal', 'maxMp', p.maxMp, 'number', 'min="0"' + L)}
       ${fld('Aktionspunkte (0–10)', 'ap', p.ap, 'number', 'min="0" max="10"' + L)}${fld('Temporäre LP', 'temp', p.temp, 'number', 'min="0"' + L)}
       ${fld('Initiative-Bonus', 'initBonus', p.initBonus, 'number', L)}
     </div>
     <div class="attrs">${names.map((a, i) => `<label class="attr"><span>${esc(a)}</span>
       <input type="number" inputmode="numeric" data-f="attr" data-i="${i}" value="${p.attrs[i] ?? 10}"${L} aria-label="${esc(a)}">
       <em>${mod(p.attrs[i] ?? 10)}</em></label>`).join('')}</div>
-    <label>Notizen, Ausrüstung, Zauber …<textarea data-f="notes" rows="6">${esc(p.notes)}</textarea></label>
+    <label>Notizen, Ausrüstung, Zauber …<textarea data-f="notes" rows="6"${L}>${esc(p.notes)}</textarea></label>
   </div>`;
 }
 
@@ -801,13 +804,12 @@ function render() {
   document.body.classList.toggle('start', !!gate);
   if (gate) { $('#main').innerHTML = gate(); return; }
   const player = NET.role === 'player', master = NET.role === 'host';
-  if (player && S.tab === 'helden') S.tab = 'held'; // Spieler sehen die Gruppe nicht …
   if (player && S.tab === 'kampf' && !S.fight) S.tab = 'held'; // … und den Kampf nur, solange er läuft
   const view = { kampf: viewKampf, helden: viewHelden, held: viewHeld, einst: viewRegler }[S.tab] || viewKampf;
   $('#main').innerHTML = view();
   document.querySelectorAll('nav button').forEach(b => {
     b.classList.toggle('on', b.dataset.tab === S.tab);
-    b.hidden = player && (b.dataset.tab === 'helden' || (b.dataset.tab === 'kampf' && !S.fight));
+    b.hidden = player && b.dataset.tab === 'kampf' && !S.fight;
     b.classList.toggle('fighting', b.dataset.tab === 'kampf' && !!S.fight);
   });
   // Der Spielleiter hat „Meister“ statt „Mein Held“
@@ -1137,11 +1139,10 @@ function hostReceive(p, msg) {
   } else if (msg.t === 'hero' && p.heroId && msg.hero && typeof msg.hero === 'object') {
     const h = S.players.find(x => x.id === p.heroId);
     if (!h) return;
-    // Spieler dürfen nur ihre Lebenspunkte, ihr Mana und ihre Notizen ändern – alles andere vergibt der Meister
+    // Spieler dürfen nur ihre eigenen Lebenspunkte und ihr Mana ändern – alles andere vergibt der Meister
     const m = msg.hero;
     if ('hp' in m) h.hp = m.hp;
     if ('mp' in m) h.mp = m.mp;
-    if ('notes' in m) h.notes = m.notes;
     if ('temp' in m) h.temp = Math.min(h.temp, num(m.temp, h.temp)); // nur verbrauchen, nie dazuerfinden
     sanitizeHero(h);
     save();
@@ -1190,7 +1191,7 @@ async function joinGame(code, name) {
   netStop(true);
   LOCAL = S;
   // Leerer Spielstand, bis der Spielleiter seinen schickt; Anzeige-Einstellungen bleiben eigene
-  S = { ...defaults(), players: [], enemies: [], settings: { ...LOCAL.settings }, tab: LOCAL.tab === 'helden' ? 'held' : LOCAL.tab };
+  S = { ...defaults(), players: [], enemies: [], settings: { ...LOCAL.settings }, tab: LOCAL.tab };
   NET.role = 'player';
   NET.code = code;
   NET.name = String(name || '').trim().slice(0, 24) || 'Spieler';

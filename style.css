@@ -406,5 +406,6 @@ button.startbtn .ico { width: 30px; height: 30px; }
 .hourglass { width: 54px; height: 60px; display: block; margin: 10px auto; animation: flip 2.4s steps(1) infinite; filter: drop-shadow(3px 3px 0 #000); }
 @keyframes flip { 50% { transform: rotate(180deg); } }
 .waittxt { font-family: var(--px-title); font-size: .7rem; color: var(--gold); line-height: 1.6; animation: blink 1.4s steps(1) infinite; }
-input:disabled { opacity: .75; cursor: default; }
+input:disabled, textarea:disabled { opacity: .75; cursor: default; }
+.tile.own .title b::after { content: " ◆"; color: var(--gold); }
 @media (prefers-reduced-motion: reduce) { .logoicon, .hourglass, .waittxt { animation: none; } }
