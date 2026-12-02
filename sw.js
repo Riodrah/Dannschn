@@ -1,9 +1,17 @@
 // Offline-Unterstützung: Netzwerk zuerst, sonst aus dem Cache.
-const CACHE = 'dannschn-v9';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'dannschn-v11';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
+  'icon-maskable-512.png', 'apple-touch-icon.png', 'favicon-32.png'];
+// Pixelschriften und Mehrspieler-Bibliothek gleich mit speichern (klappt nur online – Fehler werden ignoriert)
+const EXTRA = [
+  'https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap',
+  'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'
+];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES).then(() =>
+    Promise.all(EXTRA.map(u => fetch(u).then(r => r.ok && c.put(u, r)).catch(() => {})))
+  )));
   self.skipWaiting();
 });
 

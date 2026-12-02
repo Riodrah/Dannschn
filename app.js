@@ -15,7 +15,7 @@ const DEF_ATTRS = ['STÄ', 'GES', 'KON', 'INT', 'WEI', 'CHA'];
 
 const newPlayer = i => ({
   id: uid(), name: 'Spieler ' + (i + 1), cls: '', level: 1,
-  hp: 20, maxHp: 20, temp: 0, ac: 5, initBonus: 0, init: null,
+  hp: 20, maxHp: 20, temp: 0, mp: 10, maxMp: 10, ap: 3, ac: 5, initBonus: 0, init: null,
   attrs: DEF_ATTRS.map(() => 10), notes: ''
 });
 
@@ -49,6 +49,8 @@ function normalize(d) {
   s.fight = !!d.fight;
   // Rüstung liegt immer zwischen 0 und 10
   [...s.players, ...s.enemies, ...Object.values(s.templates)].forEach(x => { x.ac = clamp(num(x.ac, 5), 0, 10); });
+  // Mana und Aktionspunkte der Helden
+  s.players.forEach(p => { p.maxMp = Math.max(1, num(p.maxMp, 10)); p.mp = clamp(num(p.mp, p.maxMp), 0, p.maxMp); p.ap = clamp(num(p.ap, 3), 0, 10); });
   return s;
 }
 
@@ -137,6 +139,15 @@ function bar(c, tappable = true) {
     <span>${c.hp <= 0 ? pxSkull() : pxHeart(false)}${label}</span></div>`;
 }
 
+// Manabalken – funktioniert wie der Lebensbalken, aber blau mit Tropfen
+function manaBar(c, tappable = true) {
+  const pct = c.maxMp > 0 ? clamp(c.mp / c.maxMp * 100, 0, 100) : 0;
+  return `<div class="bar mana ${tappable ? 'tap' : ''} ${c.mp <= 0 ? 'empty' : ''}" data-k="mp" role="meter" aria-label="Mana" aria-valuemin="0" aria-valuemax="${c.maxMp}" aria-valuenow="${c.mp}"
+      ${tappable ? 'title="Links tippen: −1 Mana · Rechts tippen: +1 Mana"' : ''}>
+    <div class="fill" style="width:${pct}%"></div>
+    <span>${pxDrop(c.mp <= 0)}${c.mp}</span></div>`;
+}
+
 /* ---------- Pixel-Grafiken ---------- */
 // Jede Zeile ist eine Pixelreihe; Buchstaben stehen für Farben, "." ist leer.
 function pixels(rows, colors, cls = '') {
@@ -174,6 +185,37 @@ const pxPlus = () => pixels([
   '..RRR..',
   '..RRR..'
 ], { R: '#e3241c', W: '#ff9a8f' }, 'pxheart pxplus');
+
+// Manatropfen (leer = grau) und Funkel-Stern, wenn das Mana voll ist
+const DROP = ['...B...', '..BBB..', '.BBBBB.', 'BBWBBBB', 'BWBBBBB', 'BBBBBBD', '.BBBBD.', '..DDD..'];
+const pxDrop = empty => pixels(DROP, empty ? { B: '#6d6d7a', W: '#a8a8b4', D: '#4a4a55' } : { B: '#3f8cff', W: '#d4ecff', D: '#1d4fb8' }, 'pxheart pxdrop');
+const pxSpark = () => pixels([
+  '...C...',
+  '...C...',
+  '..CWC..',
+  'CCWWWCC',
+  '..CWC..',
+  '...C...',
+  '...C...'
+], { C: '#5fb4ff', W: '#ffffff' }, 'pxheart pxspark');
+
+// Grüner Stern für Aktionspunkte (0–10)
+const STAR = [
+  '.....KK.....',
+  '....KLLK....',
+  '....KLGK....',
+  '...KLGGGK...',
+  'KKKKLGGGKKKK',
+  'KLLLGGGGGGDK',
+  '.KLGGGGGGDK.',
+  '..KGGGGGDK..',
+  '..KGGGGGDK..',
+  '.KGGGDKGGDK.',
+  '.KGGDK.KGDK.',
+  'KGDK.....KDK',
+  'KKK.......KK'
+];
+const star = ap => `<span class="star" title="Aktionspunkte ${ap}" aria-label="Aktionspunkte ${ap}">${pixels(STAR, { K: '#0a2410', L: '#b6ff9a', G: '#38b24a', D: '#1d6a2a' })}<b>${ap}</b></span>`;
 
 const SHIELD = [
   'KKKKKKKKKKKK',
@@ -279,7 +321,12 @@ const SFX = {
           [392, .34, .5, 'sawtooth', .08], [196, .34, .5, 'square', .04], ['noise', .34, .12], ['noise', .55, .12]],
   // K.O.: absteigende Töne und ein dumpfer Aufprall
   ko:    [[392, 0, .09], [311, .1, .09], [247, .2, .09], [196, .3, .4, 'triangle', .15], [98, .3, .4, 'square', .05], ['noise', .3, .15]],
-  join:  [[392, 0, .07], [523, .08, .07], [659, .16, .07], [784, .24, .18, 'triangle', .12]]
+  join:  [[392, 0, .07], [523, .08, .07], [659, .16, .07], [784, .24, .18, 'triangle', .12]],
+  // Mana voll: funkelndes Glitzern nach oben
+  mfull: [[1047, 0, .05, 'triangle', .1], [1319, .05, .05, 'triangle', .1], [1568, .1, .05, 'triangle', .1], [2093, .15, .05, 'triangle', .1],
+          [2637, .2, .35, 'triangle', .09], [3136, .24, .3, 'sine', .05]],
+  // Mana leer: verpuffendes Zischen
+  mempty: [['noise', 0, .06], [523, 0, .08, 'triangle', .1], [392, .08, .08, 'triangle', .1], [262, .16, .25, 'triangle', .1], ['noise', .16, .1]]
 };
 
 function audio() {
@@ -337,6 +384,18 @@ function pop(heal, fill) {
   } catch (e) { /* kein Ton möglich */ }
 }
 
+// Mana-Klick: weicher, „magischer“ Doppelton (Dreieck), Tonhöhe folgt der Füllung
+function manaPop(gain, fill) {
+  if (!S.settings.sound) return;
+  try {
+    const ctx = audio();
+    const f = 330 * Math.pow(2, clamp(fill, 0, 1) * 2);
+    tone(ctx, f, 0, .06, 'triangle', .14);
+    tone(ctx, gain ? f * 2 : f * 0.5, .035, .07, 'triangle', .1);
+    if (gain) tone(ctx, f * 3, .06, .04, 'sine', .03);
+  } catch (e) { /* kein Ton möglich */ }
+}
+
 /* Retro-Fenster für größere Schäden / Heilungen */
 function hpDialog(c) {
   const d = document.createElement('div');
@@ -372,8 +431,67 @@ function hpDialog(c) {
 const ACT_SOUND = {
   hpedit: 'open', host: 'open', join: 'open', rejoin: 'open', leave: 'close', unhost: 'end',
   next: 'next', prev: 'prev', roll: 'roll', addEnemy: 'add', delEnemy: 'del', deltpl: 'del',
-  end: 'end', rest: 'rest', reset: 'del'
+  end: 'end', heal: 'rest', install: 'open', reset: 'del'
 };
+
+/* „Alle heilen“: Lebenspunkte Klick für Klick auffüllen – reihum, mit Herz, Ton und Plus */
+let healing = false;
+function healAll() {
+  if (healing) return;
+  const need = heroes().reduce((s, p) => s + Math.max(0, p.maxHp - p.hp), 0);
+  if (!need) { sfx('full'); return; }
+  healing = true;
+  const delay = clamp(Math.round(3200 / need), 45, 150); // viel zu heilen → schneller klicken
+  let i = 0;
+  const tick = () => {
+    const open = heroes().filter(p => p.hp < p.maxHp);
+    if (!open.length || NET.role === 'player') { healing = false; save(); softRender(); return; }
+    const p = open[i++ % open.length];
+    p.hp = Math.min(p.maxHp, p.hp + 1);
+    const full = p.hp >= p.maxHp;
+    save();
+    const host = document.querySelector(`#main [data-id="${p.id}"]`);
+    const barEl = host && host.querySelector('.bar:not(.mana)');
+    if (barEl) {
+      const r = barEl.getBoundingClientRect();
+      barEl.outerHTML = bar(p);
+      host.classList.toggle('isdown', p.hp <= 0);
+      floatHeart(r.left + r.width * (0.25 + Math.random() * 0.5), r.top + r.height / 2, true, full);
+    }
+    pop(true, p.hp / p.maxHp);
+    if (full) setTimeout(() => sfx('full'), 60);
+    buzz(6);
+    setTimeout(tick, delay);
+  };
+  tick();
+}
+
+/* App installieren (Android/Chrome: eigener Dialog · iPhone: Anleitung) */
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; softRender(); });
+window.addEventListener('appinstalled', () => { installEvt = null; sfx('rest'); softRender(); });
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function installCard() {
+  const installed = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone;
+  if (installed) return '';
+  let body;
+  if (installEvt) {
+    body = `<p class="hint left">Dannschn als App auf dieses Gerät holen – mit eigenem Symbol, im Vollbild und auch offline.</p>
+      <button data-act="install" class="primary wide">⬇ App installieren</button>`;
+  } else if (isIOS) {
+    body = `<p class="hint left">So geht's auf dem iPhone/iPad in Safari:<br>
+      1. Unten auf <b>Teilen</b> tippen (Quadrat mit Pfeil nach oben)<br>
+      2. <b>„Zum Home-Bildschirm“</b> wählen<br>
+      3. Oben rechts <b>„Hinzufügen“</b> tippen</p>`;
+  } else {
+    body = `<p class="hint left">Im Browser-Menü (<b>⋮</b> oben rechts) <b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b> wählen.</p>`;
+  }
+  return `<div class="card install">
+    <div class="installhead"><img src="icon-192.png" alt="" class="appicon"><h3>App installieren</h3></div>
+    ${body}
+  </div>`;
+}
 
 function floatHeart(x, y, heal, full = false) {
   const now = performance.now();
@@ -450,6 +568,30 @@ function floatSkull(x, y) {
   el.addEventListener('animationend', () => el.remove());
 }
 
+// Schwebendes Mana-Symbol: Tropfen (grau beim Verbrauch) oder Funkel-Stern bei voll
+function floatMana(x, y, gain, full) {
+  const el = document.createElement('div');
+  el.className = 'floatheart floatmana' + (full ? ' floatplus' : '');
+  el.innerHTML = full ? pxSpark() : pxDrop(!gain);
+  const scale = (full ? 1.6 : 0.75 + Math.random() * 0.5);
+  el.style.cssText = `left:${x}px;top:${y}px;--s:${scale.toFixed(2)};--r:${(Math.random() * 30 - 15).toFixed(0)}deg;--dx:${(Math.random() * 40 - 20).toFixed(0)}px`;
+  document.body.appendChild(el);
+  el.addEventListener('animationend', () => el.remove());
+}
+
+function tapMana(barEl, host, c, x, y, gain) {
+  const before = c.mp;
+  c.mp = clamp(c.mp + (gain ? 1 : -1), 0, c.maxMp);
+  save();
+  barEl.outerHTML = manaBar(c);
+  const nowFull = gain && before < c.maxMp && c.mp >= c.maxMp;
+  floatMana(x, y, gain, nowFull);
+  manaPop(gain, c.maxMp > 0 ? c.mp / c.maxMp : 0);
+  if (nowFull) setTimeout(() => sfx('mfull'), 80);
+  if (!gain && before > 0 && c.mp <= 0) setTimeout(() => sfx('mempty'), 80);
+  buzz(8);
+}
+
 function tapBar(barEl, e) {
   const host = barEl.closest('[data-id]');
   const c = host && find(host.dataset.id);
@@ -457,6 +599,7 @@ function tapBar(barEl, e) {
   const r = barEl.getBoundingClientRect();
   const x = e.clientX || r.left + r.width / 2, y = e.clientY || r.top + r.height / 2;
   const heal = x > r.left + r.width / 2;
+  if (barEl.dataset.k === 'mp') return tapMana(barEl, host, c, x, y, heal);
   const before = c.hp;
   changeHp(c, heal ? 1 : -1);
   save();
@@ -480,11 +623,12 @@ function combCard(c, current) {
       ${ro ? `<div class="init ro">${c.init ?? '–'}</div>`
            : `<input class="init" type="number" inputmode="numeric" data-f="init" value="${c.init ?? ''}" placeholder="Ini" aria-label="Initiative">`}
       <div class="title"><b>${esc(c.name)}</b><small>${e ? 'Gegner' : esc(c.cls || 'Held')} · Ini ${c.initBonus >= 0 ? '+' : ''}${c.initBonus}</small></div>
-      ${shield(c.ac)}
+      ${shield(c.ac)}${e ? '' : star(c.ap)}
       ${!ro || mine ? '<button class="icon" data-act="hpedit" aria-label="LP-Wert eingeben">±</button>' : ''}
       ${e && !ro ? '<button class="icon" data-act="delEnemy" aria-label="Gegner entfernen">✕</button>' : ''}
     </div>
     ${bar(c, !ro || mine)}
+    ${e ? '' : manaBar(c, !ro || mine)}
   </div>`;
 }
 
@@ -532,16 +676,13 @@ function viewKampf() {
 function heroTile(p, mine = false) {
   const owner = NET.role === 'host' ? NET.conns.find(x => x.heroId === p.id) : null;
   return `<div class="card hero tile ${mine ? 'mine' : ''} ${p.id === selSheet && !mine ? 'sel' : ''} ${p.hp <= 0 ? 'isdown' : ''}" data-id="${p.id}">
-    <div class="head">
+    <div class="head" ${mine ? '' : 'data-act="sheet" role="button" aria-label="Charakterbogen öffnen"'}>
       <div class="title"><b>${esc(p.name)}</b><small>${esc(p.cls || 'Klasse ?')} · St. ${p.level}</small>
         ${owner ? `<small class="owner">◆ ${esc(owner.name)}</small>` : ''}</div>
-      ${shield(p.ac)}
+      <div class="badges">${shield(p.ac)}${star(p.ap)}</div>
     </div>
     ${bar(p)}
-    <div class="actions">
-      <button data-act="hpedit" aria-label="LP-Wert eingeben">± Wert</button>
-      ${mine ? '' : '<button data-act="sheet">Bogen</button>'}
-    </div>
+    ${manaBar(p)}
   </div>`;
 }
 
@@ -553,7 +694,9 @@ function heroSheet(p, mine = false) {
       ${fld('Name', 'name', p.name, 'text')}${fld('Klasse / Volk', 'cls', p.cls, 'text')}
       ${fld('Stufe', 'level', p.level, 'number', 'min="1"')}${fld('Rüstung (0–10)', 'ac', p.ac, 'number', 'min="0" max="10"')}
       ${fld('LP aktuell', 'hp', p.hp, 'number', `min="0" max="${p.maxHp}"`)}${fld('LP maximal', 'maxHp', p.maxHp, 'number', 'min="1"')}
-      ${fld('Temporäre LP', 'temp', p.temp, 'number', 'min="0"')}${fld('Initiative-Bonus', 'initBonus', p.initBonus)}
+      ${fld('Mana aktuell', 'mp', p.mp, 'number', `min="0" max="${p.maxMp}"`)}${fld('Mana maximal', 'maxMp', p.maxMp, 'number', 'min="1"')}
+      ${fld('Aktionspunkte (0–10)', 'ap', p.ap, 'number', 'min="0" max="10"')}${fld('Temporäre LP', 'temp', p.temp, 'number', 'min="0"')}
+      ${fld('Initiative-Bonus', 'initBonus', p.initBonus)}
     </div>
     <div class="attrs">${names.map((a, i) => `<label class="attr"><span>${esc(a)}</span>
       <input type="number" inputmode="numeric" data-f="attr" data-i="${i}" value="${p.attrs[i] ?? 10}" aria-label="${esc(a)}">
@@ -565,9 +708,9 @@ function heroSheet(p, mine = false) {
 function viewHelden() {
   const hs = heroes();
   const open = hs.find(p => p.id === selSheet);
-  return `<div class="row gap"><button data-act="rest">Lange Rast – alle heilen</button></div>
+  return `${NET.role === 'player' ? '' : '<div class="row gap"><button data-act="heal" class="primary healbtn">♥ Alle heilen</button></div>'}
     <div class="heroes">${hs.map(p => heroTile(p)).join('')}</div>
-    ${open ? heroSheet(open) : '<p class="hint">Balken links antippen: −1 LP · rechts antippen: +1 LP</p>'}`;
+    ${open ? heroSheet(open) : '<p class="hint">Name antippen: Charakterbogen · Balken links: −1 · rechts: +1</p>'}`;
 }
 
 function viewRegler() {
@@ -578,9 +721,10 @@ function viewRegler() {
   if (NET.role === 'player') {
     return `<div class="card">${rng('Schriftgröße', 'fontScale', 80, 140, '%')}</div>
       <div class="card">${tog('Helles Design', 'light')}${tog('Vollbild', 'fullscreen')}${tog('Klick-Sound', 'sound')}${tog('Vibration beim Tippen', 'vibrate')}</div>
-      <p class="hint">Die übrigen Regler stellt der Spielleiter ein.</p>`;
+      <p class="hint">Die übrigen Regler stellt der Spielleiter ein.</p>
+      ${installCard()}`;
   }
-  return `
+  return `${installCard()}
   <div class="card">
     ${rng('Anzahl Spieler', 'playerCount', 1, 4)}
     ${rng('Schriftgröße', 'fontScale', 80, 140, '%')}
@@ -711,9 +855,16 @@ const actions = {
     S.enemies = S.enemies.filter(e => e !== c);
     if (S.turnId === c.id) S.turnId = null;
   },
-  rest() {
-    if (!confirm('Alle Helden auf volle LP setzen?')) return;
-    heroes().forEach(p => { p.hp = p.maxHp; p.temp = 0; });
+  heal() {
+    if (NET.role === 'player') return 'keep'; // nur der Meister
+    S.tab = 'helden'; // Gruppe zeigen, damit man das Auffüllen sieht
+    setTimeout(healAll, 120);
+  },
+  install() {
+    if (!installEvt) return 'keep';
+    installEvt.prompt();
+    installEvt.userChoice.finally(() => { installEvt = null; softRender(); });
+    return 'keep';
   },
   export() {
     const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
@@ -755,7 +906,7 @@ document.addEventListener('click', e => {
 });
 
 /* Eingaben in Karten (Initiative, Charakterbogen) */
-const NUM_FIELDS = ['level', 'hp', 'maxHp', 'temp', 'ac', 'initBonus'];
+const NUM_FIELDS = ['level', 'hp', 'maxHp', 'temp', 'mp', 'maxMp', 'ap', 'ac', 'initBonus'];
 const TEXT_FIELDS = ['name', 'cls', 'notes'];
 
 function setField(t) {
@@ -771,6 +922,9 @@ function setField(t) {
   if (f === 'hp') c.hp = clamp(c.hp, 0, c.maxHp);
   if (f === 'temp') c.temp = Math.max(0, c.temp);
   if (f === 'ac') c.ac = clamp(c.ac, 0, 10);
+  if (f === 'ap') c.ap = clamp(c.ap, 0, 10);
+  if (f === 'maxMp') { c.maxMp = Math.max(1, c.maxMp); c.mp = Math.min(c.mp, c.maxMp); }
+  if (f === 'mp') c.mp = clamp(c.mp, 0, c.maxMp);
   if (f === 'name' && !c.name.trim()) c.name = 'Ohne Namen';
   return f;
 }
@@ -835,7 +989,7 @@ function importFile(file) {
 const PEER_PREFIX = 'dannschn-rpg-';
 const NET_KEY = 'dannschn-net';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const HERO_FIELDS = ['name', 'cls', 'level', 'hp', 'maxHp', 'temp', 'ac', 'initBonus', 'attrs', 'notes'];
+const HERO_FIELDS = ['name', 'cls', 'level', 'hp', 'maxHp', 'temp', 'mp', 'maxMp', 'ap', 'ac', 'initBonus', 'attrs', 'notes'];
 const newCode = () => Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 let peerLib = null, joinRetries = 0;
 
@@ -918,6 +1072,9 @@ function sanitizeHero(h) {
   h.hp = clamp(num(h.hp, 0), 0, h.maxHp);
   h.temp = Math.max(0, num(h.temp, 0));
   h.ac = clamp(num(h.ac, 5), 0, 10);
+  h.maxMp = Math.max(1, num(h.maxMp, 10));
+  h.mp = clamp(num(h.mp, 0), 0, h.maxMp);
+  h.ap = clamp(num(h.ap, 3), 0, 10);
   h.initBonus = num(h.initBonus, 0);
   h.attrs = (Array.isArray(h.attrs) ? h.attrs : []).slice(0, 6).map(v => num(v, 10));
   while (h.attrs.length < 6) h.attrs.push(10);
@@ -1094,7 +1251,8 @@ function viewHeld() {
     <label>Code vom Spielleiter<input id="jCode" class="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"></label>
     <button data-act="join" class="primary wide">Beitreten</button>
   </div>
-  ${NET.status ? `<p class="hint">${esc(NET.status)}</p>` : ''}`;
+  ${NET.status ? `<p class="hint">${esc(NET.status)}</p>` : ''}
+  ${installCard()}`;
 }
 
 function viewLobby() {
@@ -1110,6 +1268,7 @@ function viewLobby() {
         <span class="hint">${p.heroId ? 'spielt ' + esc((hs.find(h => h.id === p.heroId) || {}).name || '?') : 'noch kein Charakter'}</span></div>
       <div class="assign">${hs.map(h => `<button data-act="assign" data-p="${i}" data-hero="${h.id}" class="${p.heroId === h.id ? 'primary' : ''}">${esc(h.name)}</button>`).join('')}</div>
     </div>`).join('') : '<p class="empty">Noch niemand beigetreten.</p>'}
+  <button data-act="heal" class="primary wide healbtn">♥ Alle heilen</button>
   <button data-act="unhost" class="danger wide">Hosting beenden</button>
   <p class="hint">Lass die App beim Spielen offen – du bist der Treffpunkt für alle.</p>`;
 }
