@@ -466,3 +466,6 @@ body.start main { min-height: 100vh; min-height: 100svh; padding-top: max(10px, 
 body.start .startscreen { padding-top: 0; gap: clamp(8px, 2.2vh, 18px); }
 body.start .logoicon { width: clamp(56px, 12vh, 96px); height: clamp(56px, 12vh, 96px); margin-bottom: clamp(8px, 2vh, 18px); }
 body.start button.startbtn { min-height: clamp(50px, 8.5vh, 70px); }
+/* Zahlenfelder: nur links/rechts drücken, keine Tastatur, kein Cursor */
+input[type=number] { cursor: pointer; caret-color: transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input[type=number]:disabled { cursor: default; }

@@ -430,6 +430,7 @@ function hpDialog(c) {
     <button data-dlg="x" class="wide">Abbrechen</button>
   </div>`;
   document.body.appendChild(d);
+  lockNumbers(d);
   d.addEventListener('click', e => {
     const b = e.target.closest('[data-dlg]');
     if (!b && e.target !== d) return;
@@ -528,12 +529,16 @@ function floatHeart(x, y, heal, full = false) {
 }
 
 /* ---------- Zahlenfelder: links −1, rechts +1, Mitte = tippen ---------- */
-const isNumInput = el => el && el.tagName === 'INPUT' && el.type === 'number' && !el.disabled && !el.readOnly;
+const isNumInput = el => el && el.tagName === 'INPUT' && el.type === 'number' && !el.disabled;
+// Zahlenfelder öffnen nie die Handy-Tastatur – sie werden nur über links/rechts gedrückt
+function lockNumbers(root = document) {
+  root.querySelectorAll('input[type=number]').forEach(i => { i.readOnly = true; i.inputMode = 'none'; i.tabIndex = -1; });
+}
 
+// Linke Hälfte = −1, rechte Hälfte = +1
 function zoneOf(input, x) {
   const r = input.getBoundingClientRect();
-  const w = Math.min(r.width * 0.35, 70);
-  return x < r.left + w ? -1 : x > r.right - w ? 1 : 0;
+  return x < r.left + r.width / 2 ? -1 : 1;
 }
 
 function floatText(x, y, txt, plus) {
@@ -574,21 +579,42 @@ document.addEventListener('pointermove', e => {
 document.addEventListener('pointercancel', () => { press = null; }, true); // Browser hat das Scrollen übernommen
 const wasTap = e => !!press && press.ok && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= TAP_SLOP;
 
-document.addEventListener('pointerup', e => {
+/* Gedrückt halten (ohne Wischen): nach kurzer Pause zählt es langsam weiter – wie viele einzelne Klicks */
+const HOLD_DELAY = 450, HOLD_EVERY = 170;
+let hold = null;
+function stopHold() { if (hold) { clearTimeout(hold.timer); hold = null; } }
+document.addEventListener('pointerdown', e => {
+  stopHold();
   const t = e.target;
-  if (!isNumInput(t) || !wasTap(e)) return;
-  const dir = zoneOf(t, press.x);
-  if (!dir) return; // Mitte: normal zum Eintippen
-  lastStep = performance.now();
-  stepInput(t, dir, e.clientX, e.clientY);
+  if (!isNumInput(t) || scrolling()) return;
+  const id = t.closest('[data-id]')?.dataset.id, f = t.dataset.f, i = t.dataset.i, tid = t.id;
+  // Das Feld kann beim Neuzeichnen ersetzt werden → jedes Mal frisch suchen
+  const field = () => tid ? document.getElementById(tid)
+    : document.querySelector((id ? `[data-id="${id}"] ` : '') + `[data-f="${f}"]` + (i != null ? `[data-i="${i}"]` : '')) || t;
+  hold = { x: e.clientX, y: e.clientY, dir: zoneOf(t, e.clientX), steps: 0, field };
+  const tick = () => {
+    if (!hold || !press) return stopHold();          // gewischt oder abgebrochen
+    const el = hold.field();
+    if (!el || !el.isConnected) return stopHold();
+    hold.steps++;
+    stepInput(el, hold.dir, hold.x, hold.y);
+    hold.timer = setTimeout(tick, HOLD_EVERY);
+  };
+  hold.timer = setTimeout(tick, HOLD_DELAY);
 });
-// Am Rand getippt → Tastatur/Fokus nicht öffnen (Wischen bleibt erlaubt)
-document.addEventListener('touchend', e => {
-  if (isNumInput(e.target) && performance.now() - lastStep < 300) e.preventDefault();
-}, { passive: false });
-document.addEventListener('mousedown', e => {
-  if (isNumInput(e.target) && zoneOf(e.target, e.clientX)) e.preventDefault();
+['pointercancel', 'pointerleave'].forEach(n => document.addEventListener(n, stopHold, true));
+window.addEventListener('scroll', stopHold, { passive: true });
+document.addEventListener('pointerup', e => {
+  const h = hold;
+  stopHold();
+  if (!h || !isNumInput(e.target)) return;
+  if (h.steps === 0 && wasTap(e)) stepInput(h.field() || e.target, h.dir, e.clientX, e.clientY); // kurzer Tipp = ein Schritt
 });
+// Nie fokussieren → keine Tastatur, kein Markieren, kein Kontextmenü
+document.addEventListener('touchend', e => { if (isNumInput(e.target)) e.preventDefault(); }, { passive: false });
+document.addEventListener('mousedown', e => { if (isNumInput(e.target)) e.preventDefault(); });
+document.addEventListener('contextmenu', e => { if (isNumInput(e.target)) e.preventDefault(); });
+document.addEventListener('focusin', e => { if (isNumInput(e.target)) e.target.blur(); });
 
 // Totenkopf, der beim K.O. langsam aufsteigt
 function floatSkull(x, y) {
@@ -819,7 +845,7 @@ function render() {
   // Kein Spiel? → Startbildschirm. Spieler ohne Charakter? → Warteraum.
   const gate = !NET.role ? viewStart : NET.role === 'player' && !NET.myId ? viewWait : null;
   document.body.classList.toggle('start', !!gate);
-  if (gate) { $('#main').innerHTML = gate(); return; }
+  if (gate) { $('#main').innerHTML = gate(); lockNumbers(); return; }
   const player = NET.role === 'player', master = NET.role === 'host';
   if (player && S.tab === 'kampf' && !S.fight) S.tab = 'held'; // … und den Kampf nur, solange er läuft
   if (S.tab === 'einst') S.tab = 'held'; // Regler gibt es nur noch im Meister-Bildschirm
@@ -835,7 +861,8 @@ function render() {
   heldBtn.querySelector('.lbl').textContent = master ? 'Meister' : 'Mein Held';
   heldBtn.querySelector('.ico-helmet').toggleAttribute('hidden', master);
   heldBtn.querySelector('.ico-crown').toggleAttribute('hidden', !master);
-  if (sel) { const el = document.querySelector(sel); if (el) el.focus(); }
+  lockNumbers();
+  if (sel) { const el = document.querySelector(sel); if (el && !isNumInput(el)) el.focus(); }
 }
 
 /* ---------- Aktionen ---------- */
