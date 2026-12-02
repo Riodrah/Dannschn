@@ -1206,8 +1206,47 @@ function statePayload() {
   return { players: S.players, enemies: S.enemies, round: S.round, turnId: S.turnId, fight: !!S.fight, settings };
 }
 function sendState(p) { try { if (p.conn.open) p.conn.send({ t: 'state', heroId: p.heroId, data: statePayload() }); } catch (e) { /* Verbindung weg */ } }
-let bcTimer = null;
-function netBroadcastSoon() { clearTimeout(bcTimer); bcTimer = setTimeout(() => NET.conns.forEach(sendState), 60); }
+// Höchstens alle 50 ms senden – aber nie länger warten (sonst kommt z. B. „Alle heilen“ erst am Ende an)
+let bcTimer = null, lastBc = 0;
+function netBroadcastSoon() {
+  if (bcTimer) return;
+  const wait = Math.max(0, 50 - (performance.now() - lastBc));
+  bcTimer = setTimeout(() => { bcTimer = null; lastBc = performance.now(); NET.conns.forEach(sendState); }, wait);
+}
+
+/* Live-Effekte: Ändert sich LP oder Mana durch jemand anderen, zeigen alle Bildschirme
+   dieselben Herzen, Totenköpfe, Tropfen und Töne – als hätte man selbst getippt. */
+function snapVals() { return new Map(all().map(c => [c.id, { hp: c.hp, mp: c.mp }])); }
+function fxDiff(old) {
+  all().forEach(c => {
+    const o = old.get(c.id);
+    if (!o) return;
+    if (o.hp !== c.hp) fxChange(c, 'hp', o.hp, c.hp);
+    if (c.maxMp > 0 && o.mp != null && o.mp !== c.mp) fxChange(c, 'mp', o.mp, c.mp);
+  });
+}
+function fxChange(c, kind, before, after) {
+  const host = document.querySelector(`#main [data-id="${c.id}"]`);
+  const barEl = host && host.querySelector(kind === 'mp' ? '.bar.mana' : '.bar:not(.mana)');
+  if (!barEl) return; // nicht auf dem Bildschirm → kein Effekt
+  const r = barEl.getBoundingClientRect();
+  const up = after > before;
+  const x = r.left + r.width * (up ? 0.6 + Math.random() * 0.3 : 0.1 + Math.random() * 0.3), y = r.top + r.height / 2;
+  const onScreen = r.bottom > 0 && r.top < innerHeight;
+  if (kind === 'hp') {
+    const full = up && after >= c.maxHp, ko = !up && before > 0 && after <= 0;
+    if (onScreen) { if (ko) floatSkull(x, y); else floatHeart(x, y, up, full); }
+    pop(up, c.maxHp > 0 ? after / c.maxHp : 0);
+    if (full) setTimeout(() => sfx('full'), 60);
+    if (ko) setTimeout(() => sfx('ko'), 90);
+  } else {
+    const full = up && after >= c.maxMp, empty = !up && before > 0 && after <= 0;
+    if (onScreen) { if (empty) floatFlask(x, y); else floatMana(x, y, up, full); }
+    manaPop(up, c.maxMp > 0 ? after / c.maxMp : 0);
+    if (full) setTimeout(() => sfx('mfull'), 60);
+    if (empty) setTimeout(() => sfx('mempty'), 60);
+  }
+}
 
 function sanitizeHero(h) {
   h.name = String(h.name || 'Ohne Namen').slice(0, 40);
@@ -1250,12 +1289,14 @@ function hostReceive(p, msg) {
     if (!h) return;
     // Spieler dürfen nur ihre eigenen Lebenspunkte und ihr Mana ändern – alles andere vergibt der Meister
     const m = msg.hero;
+    const old = snapVals();
     if ('hp' in m) h.hp = m.hp;
     if ('mp' in m) h.mp = m.mp;
     if ('temp' in m) h.temp = Math.min(h.temp, num(m.temp, h.temp)); // nur verbrauchen, nie dazuerfinden
     sanitizeHero(h);
     save();
     softRender();
+    fxDiff(old); // der Meister sieht und hört es auch
   }
 }
 
@@ -1364,6 +1405,7 @@ function playerReceive(msg) {
   const mine = S.players.find(p => p.id === NET.myId);
   // Eigene, gerade getippte Änderungen nicht von einem älteren Stand überschreiben lassen
   const keepMine = mine && msg.heroId === NET.myId && performance.now() - NET.lastEdit < 1500;
+  const old = snapVals();
   S.players = Array.isArray(d.players) ? d.players : [];
   if (keepMine) { const i = S.players.findIndex(p => p.id === mine.id); if (i >= 0) S.players[i] = mine; }
   S.enemies = Array.isArray(d.enemies) ? d.enemies : [];
@@ -1388,6 +1430,7 @@ function playerReceive(msg) {
   if (NET.myId && NET.myId !== before) { NET.status = ''; if (!S.fight) S.tab = 'held'; window.scrollTo(0, 0); sfx('rest'); buzz(80); }
   NET.status = NET.myId ? '' : 'Verbunden – warte, bis dir der Meister einen Charakter gibt …';
   softRender();
+  fxDiff(old);
 }
 
 let heroTimer = null;
