@@ -611,14 +611,26 @@ document.addEventListener('pointermove', e => {
 document.addEventListener('pointercancel', () => { press = null; }, true); // Browser hat das Scrollen übernommen
 const wasTap = e => !!press && press.ok && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= TAP_SLOP;
 
-/* Gedrückt halten (ohne Wischen): nach kurzer Pause zählt es langsam weiter – wie viele einzelne Klicks */
-const HOLD_DELAY = 450, HOLD_EVERY = 170;
+/* Zahlenfelder selbst sind „unberührbar“ (pointer-events: none) – so lässt sich nichts markieren
+   und keine Tastatur öffnet sich. Wo getippt wurde, findet numAt() über die Position heraus. */
+function numAt(x, y, target) {
+  if (!target || !target.closest || !target.closest('#main, .modal')) return null;
+  for (const el of document.querySelectorAll('input[type=number]')) {
+    if (!isNumInput(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return el;
+  }
+  return null;
+}
+
+/* Gedrückt halten (ohne Wischen): nach kurzer Pause zählt es weiter – erst langsam, dann immer schneller */
+const HOLD_DELAY = 400, HOLD_SLOW = 180, HOLD_FAST = 45;
 let hold = null;
 function stopHold() { if (hold) { clearTimeout(hold.timer); hold = null; } }
 document.addEventListener('pointerdown', e => {
   stopHold();
-  const t = e.target;
-  if (!isNumInput(t) || scrolling()) return;
+  const t = numAt(e.clientX, e.clientY, e.target);
+  if (!t || scrolling()) return;
   const id = t.closest('[data-id]')?.dataset.id, f = t.dataset.f, i = t.dataset.i, tid = t.id;
   // Das Feld kann beim Neuzeichnen ersetzt werden → jedes Mal frisch suchen
   const field = () => tid ? document.getElementById(tid)
@@ -630,23 +642,27 @@ document.addEventListener('pointerdown', e => {
     if (!el || !el.isConnected) return stopHold();
     hold.steps++;
     stepInput(el, hold.dir, hold.x, hold.y);
-    hold.timer = setTimeout(tick, HOLD_EVERY);
+    // je länger gehalten, desto schneller (nach ~1,5 s volle Geschwindigkeit)
+    hold.timer = setTimeout(tick, Math.max(HOLD_FAST, HOLD_SLOW - hold.steps * 15));
   };
   hold.timer = setTimeout(tick, HOLD_DELAY);
 });
-['pointercancel', 'pointerleave'].forEach(n => document.addEventListener(n, stopHold, true));
+document.addEventListener('pointercancel', stopHold, true);
 window.addEventListener('scroll', stopHold, { passive: true });
 document.addEventListener('pointerup', e => {
   const h = hold;
   stopHold();
-  if (!h || !isNumInput(e.target)) return;
-  if (h.steps === 0 && wasTap(e)) stepInput(h.field() || e.target, h.dir, e.clientX, e.clientY); // kurzer Tipp = ein Schritt
+  if (!h) return;
+  if (h.steps === 0 && wasTap(e)) stepInput(h.field(), h.dir, e.clientX, e.clientY); // kurzer Tipp = ein Schritt
 });
-// Nie fokussieren → keine Tastatur, kein Markieren, kein Kontextmenü
-document.addEventListener('touchend', e => { if (isNumInput(e.target)) e.preventDefault(); }, { passive: false });
-document.addEventListener('mousedown', e => { if (isNumInput(e.target)) e.preventDefault(); });
-document.addEventListener('contextmenu', e => { if (isNumInput(e.target)) e.preventDefault(); });
-document.addEventListener('focusin', e => { if (isNumInput(e.target)) e.target.blur(); });
+// Auf Zahlenfeldern: kein Markieren, kein Kontextmenü, keine Lupe
+const onNum = e => { const p = e.changedTouches ? e.changedTouches[0] : e; return p && numAt(p.clientX, p.clientY, e.target); };
+document.addEventListener('touchend', e => { if (onNum(e)) e.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', e => { if (onNum(e)) e.preventDefault(); });
+document.addEventListener('focusin', e => { if (isNumInput(e.target)) e.target.blur(); }); // Klick aufs Etikett fokussiert sonst das Feld
+document.addEventListener('mousedown', e => { if (numAt(e.clientX, e.clientY, e.target)) e.preventDefault(); });
+document.addEventListener('selectstart', e => { if (!(e.target.closest && e.target.closest('input:not([type=number]), textarea'))) e.preventDefault(); });
+
 
 // Totenkopf, der beim K.O. langsam aufsteigt
 function floatSkull(x, y) {

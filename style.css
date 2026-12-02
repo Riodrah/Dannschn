@@ -488,3 +488,6 @@ body.start main { height: 100svh; min-height: 0; overflow-y: auto; overscroll-be
 button.manabtn { background: #2f5fc0; color: #fff; box-shadow: inset 3px 3px 0 #8fb4ff, inset -3px -3px 0 #1c3c86, 0 0 0 2px #000, 4px 4px 0 #000; }
 button.manabtn:active { box-shadow: inset 3px 3px 0 #1c3c86, inset -3px -3px 0 #8fb4ff, 0 0 0 2px #000; }
 .row.gap:has(> .healbtn) { align-items: stretch; }
+/* Zahlenfelder: der Finger trifft das Kästchen dahinter – das Feld selbst ist unberührbar (nichts markierbar) */
+input[type=number] { pointer-events: none; }
+label:has(> input[type=number]), .head:has(> input[type=number]) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
