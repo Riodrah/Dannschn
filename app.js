@@ -818,7 +818,7 @@ function viewHelden() {
   const open = hs.find(p => p.id === selSheet);
   return `${NET.role === 'player' ? '' : '<div class="row gap"><button data-act="heal" class="primary healbtn">♥ Alle heilen</button><button data-act="refill" class="healbtn manabtn">✦ Alle auffüllen</button></div>'}
     <div class="heroes">${hs.map(p => heroTile(p)).join('')}</div>
-    ${open ? heroSheet(open) : '<p class="hint">Name antippen: Charakterbogen · Balken links: −1 · rechts: +1</p>'}`;
+    ${open ? heroSheet(open) : ''}`;
 }
 
 function viewRegler() {
