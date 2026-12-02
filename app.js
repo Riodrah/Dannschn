@@ -639,9 +639,6 @@ function render() {
   heldBtn.querySelector('.lbl').textContent = master ? 'Meister' : 'Mein Held';
   heldBtn.querySelector('.ico-helmet').toggleAttribute('hidden', master);
   heldBtn.querySelector('.ico-crown').toggleAttribute('hidden', !master);
-  const cur = find(S.turnId);
-  const net = NET.role === 'host' ? ` · ◆ ${NET.code} ${NET.conns.length}/4` : NET.role === 'player' ? ` · ◆ ${NET.code}` : '';
-  $('#sub').textContent = (cur ? `Runde ${S.round} · am Zug: ${cur.name}` : `${heroes().length} Helden · ${S.enemies.length} Gegner`) + net;
   if (sel) { const el = document.querySelector(sel); if (el) el.focus(); }
 }
 
