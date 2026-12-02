@@ -452,7 +452,7 @@ function hpDialog(c) {
 const ACT_SOUND = {
   hpedit: 'open', host: 'join', joinscreen: 'open', back: 'close', rehost: 'open', join: 'open', rejoin: 'open', leave: 'close', unhost: 'end',
   next: 'next', prev: 'prev', roll: 'roll', addEnemy: 'add', delEnemy: 'del', deltpl: 'del',
-  end: 'end', heal: 'rest', fightstart: 'click', rollall: 'roll', rollone: 'roll', begin: 'next', install: 'open', reset: 'del'
+  end: 'end', heal: 'rest', refill: 'mfull', fightstart: 'click', rollall: 'roll', rollone: 'roll', begin: 'next', install: 'open', reset: 'del'
 };
 
 /* „Alle heilen“: Lebenspunkte Klick für Klick auffüllen – reihum, mit Herz, Ton und Plus */
@@ -481,6 +481,38 @@ function healAll() {
     }
     pop(true, p.hp / p.maxHp);
     if (full) setTimeout(() => sfx('full'), 60);
+    buzz(6);
+    setTimeout(tick, delay);
+  };
+  tick();
+}
+
+/* „Alle auffüllen“: Mana Klick für Klick auffüllen – reihum, mit Tropfen, Ton und Funkeln */
+let refilling = false;
+function refillAll() {
+  if (refilling) return;
+  const withMana = () => heroes().filter(p => p.maxMp > 0);
+  const need = withMana().reduce((s, p) => s + Math.max(0, p.maxMp - p.mp), 0);
+  if (!need) { sfx('mfull'); return; }
+  refilling = true;
+  const delay = clamp(Math.round(3200 / need), 45, 150);
+  let i = 0;
+  const tick = () => {
+    const open = withMana().filter(p => p.mp < p.maxMp);
+    if (!open.length || NET.role === 'player') { refilling = false; save(); softRender(); return; }
+    const p = open[i++ % open.length];
+    p.mp = Math.min(p.maxMp, p.mp + 1);
+    const full = p.mp >= p.maxMp;
+    save();
+    const host = document.querySelector(`#main [data-id="${p.id}"]`);
+    const barEl = host && host.querySelector('.bar.mana');
+    if (barEl) {
+      const r = barEl.getBoundingClientRect();
+      barEl.outerHTML = manaBar(p);
+      floatMana(r.left + r.width * (0.25 + Math.random() * 0.5), r.top + r.height / 2, true, full);
+    }
+    manaPop(true, p.mp / p.maxMp);
+    if (full) setTimeout(() => sfx('mfull'), 60);
     buzz(6);
     setTimeout(tick, delay);
   };
@@ -784,7 +816,7 @@ function heroSheet(p, mine = false) {
 function viewHelden() {
   const hs = heroes();
   const open = hs.find(p => p.id === selSheet);
-  return `${NET.role === 'player' ? '' : '<div class="row gap"><button data-act="heal" class="primary healbtn">♥ Alle heilen</button></div>'}
+  return `${NET.role === 'player' ? '' : '<div class="row gap"><button data-act="heal" class="primary healbtn">♥ Alle heilen</button><button data-act="refill" class="healbtn manabtn">✦ Alle auffüllen</button></div>'}
     <div class="heroes">${hs.map(p => heroTile(p)).join('')}</div>
     ${open ? heroSheet(open) : '<p class="hint">Name antippen: Charakterbogen · Balken links: −1 · rechts: +1</p>'}`;
 }
@@ -964,6 +996,11 @@ const actions = {
     if (S.turnId === c.id) advance(1);
     S.enemies = S.enemies.filter(e => e !== c);
     if (S.turnId === c.id) S.turnId = null;
+  },
+  refill() {
+    if (NET.role === 'player') return 'keep'; // nur der Meister
+    S.tab = 'helden';
+    setTimeout(refillAll, 120);
   },
   heal() {
     if (NET.role === 'player') return 'keep'; // nur der Meister
@@ -1529,7 +1566,7 @@ function viewLobby() {
         <span class="hint">${p.heroId ? 'spielt ' + esc((hs.find(h => h.id === p.heroId) || {}).name || '?') : 'noch kein Charakter'}</span></div>
       <div class="assign">${hs.map(h => `<button data-act="assign" data-p="${i}" data-hero="${h.id}" class="${p.heroId === h.id ? 'primary' : ''}">${esc(h.name)}</button>`).join('')}</div>
     </div>`).join('') : '<p class="empty">Noch niemand beigetreten.</p>'}
-  <button data-act="heal" class="primary wide healbtn">♥ Alle heilen</button>
+  <div class="row gap"><button data-act="heal" class="primary healbtn">♥ Alle heilen</button><button data-act="refill" class="healbtn manabtn">✦ Alle auffüllen</button></div>
   <h2>Regler</h2>
   ${viewRegler()}
   <button data-act="unhost" class="danger wide">Hosting beenden</button>

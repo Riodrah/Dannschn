@@ -483,3 +483,8 @@ body.start main { height: 100svh; min-height: 0; overflow-y: auto; overscroll-be
   .startscreen .install .hint:has(+ button) { display: none; } /* Knopf reicht */
   .startscreen .install { padding: 10px 12px; }
 }
+/* „Alle auffüllen“ – blauer Mana-Knopf */
+.row.gap > button.healbtn { flex: 1; min-width: 0; font-size: 1.05rem; }
+button.manabtn { background: #2f5fc0; color: #fff; box-shadow: inset 3px 3px 0 #8fb4ff, inset -3px -3px 0 #1c3c86, 0 0 0 2px #000, 4px 4px 0 #000; }
+button.manabtn:active { box-shadow: inset 3px 3px 0 #1c3c86, inset -3px -3px 0 #8fb4ff, 0 0 0 2px #000; }
+.row.gap:has(> .healbtn) { align-items: stretch; }
